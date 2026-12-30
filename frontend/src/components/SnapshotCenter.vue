@@ -30,7 +30,7 @@
           <RefreshCw :class="{ spin: pending === 'reload' || pending === 'initial' }" />重新读取
         </button>
       </form>
-      <div v-if="error || success" role="status" class="notice" :class="{ failure: error }">
+      <div v-if="!deletion && (error || success)" role="status" class="notice" :class="{ failure: error }">
         <CircleAlert v-if="error" :size="16" /><CircleCheck v-else :size="16" />
         <span>{{ error || success }}</span>
       </div>
@@ -46,16 +46,21 @@
               <template v-else-if="listError">列表读取失败，请重新读取。</template>
               <template v-else>还没有备份。点击上方“立即备份”即可保存第一份。</template>
             </div>
-            <button v-for="item in records" :key="item.file" class="record" :disabled="locked"
-                    :aria-pressed="active === item.file" :title="(item.label || item.date) + ' · ' + formatBytes(item.size)"
-                    @click="readFiles('select', item.file)">
-              <span class="row-label">
-                <LoaderCircle v-if="pending === 'select' && active === item.file" class="spin" :size="14" />
-                <span class="kind" :class="{ manual: item.manual }">{{ item.manual ? '手动' : '自动' }}</span>
-                <span class="ellipsis">{{ item.label || formatBytes(item.size) }}</span>
-              </span>
-              <time>{{ item.date }}</time>
-            </button>
+            <div v-for="item in records" :key="item.file" class="record">
+              <button class="pick" :disabled="locked" :aria-pressed="active === item.file"
+                      :title="(item.label || item.date) + ' · ' + formatBytes(item.size)" @click="readFiles('select', item.file)">
+                <span class="row-label">
+                  <LoaderCircle v-if="pending === 'select' && active === item.file" class="spin" :size="14" />
+                  <span class="kind" :class="{ manual: item.manual }">{{ item.manual ? '手动' : '自动' }}</span>
+                  <span class="ellipsis">{{ item.label || formatBytes(item.size) }}</span>
+                </span>
+                <time>{{ item.date }}</time>
+              </button>
+              <button class="icon-btn trash" :disabled="locked" title="删除这份备份"
+                      :aria-label="'删除备份 ' + item.date + ' ' + item.label" @click="confirmDelete(item)">
+                <LoaderCircle v-if="pending === 'confirmDelete' && active === item.file" class="spin" /><Trash2 v-else />
+              </button>
+            </div>
           </div>
         </aside>
         <div class="document">
@@ -104,16 +109,32 @@
           </template>
         </div>
       </div>
+      <Modal v-if="deletion" title="删除备份" :locked="locked" :error="error" @close="deletion = undefined">
+        <p>确定永久删除这份{{ deletion.manual ? '手动' : '自动' }}备份吗？</p>
+        <div class="delete-info">
+          <strong v-if="deletion.label">{{ deletion.label }}</strong>
+          <span>{{ deletion.date }} · {{ formatBytes(deletion.size) }}</span>
+        </div>
+        <p class="hint">删除后无法撤销。当前 hosts、已保存的配置和其他备份均不受影响。</p>
+        <template #footer>
+          <button class="btn" :disabled="locked" @click="deletion = undefined">取消</button>
+          <button class="btn destructive" :disabled="locked" @click="deleteBackup">
+            <LoaderCircle v-if="pending === 'delete'" class="spin" /><Trash2 v-else />
+            {{ pending === 'delete' ? '删除中…' : '确认删除' }}
+          </button>
+        </template>
+      </Modal>
     </template>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from 'vue'
-import { Archive, ArrowLeft, CircleAlert, CircleCheck, CopyPlus, Eye, FileText, LoaderCircle, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
+import { Archive, ArrowLeft, CircleAlert, CircleCheck, CopyPlus, Eye, FileText, LoaderCircle, RefreshCw, Search, ShieldCheck, Trash2 } from '@lucide/vue'
 import { call, type Backup, type Preview, type Profile, type RestoreRequest, type Snapshot } from '../desktop'
 import type { Preferences } from '../usePreferences'
 import HostEditor from './HostEditor.vue'
+import Modal from './Modal.vue'
 import RuleDiff from './RuleDiff.vue'
 
 const props = defineProps<{ page: 'current' | 'history', prefs: Preferences, libraryRevision: string, applying: boolean }>()
@@ -124,6 +145,7 @@ const active = shallowRef('')
 const selected = computed(() => records.value.find(item => item.file === active.value))
 const snapshot = shallowRef<Snapshot>()
 const confirmation = shallowRef<Preview>()
+const deletion = shallowRef<Backup & { revision: string }>()
 const scope = shallowRef<RestoreRequest['scope']>('full')
 const label = shallowRef('')
 const pending = shallowRef('')
@@ -139,7 +161,7 @@ function formatBytes(bytes: number) {
   return (bytes / 1024 ** 2).toFixed(2) + ' MB'
 }
 
-// 读取与恢复共用选择状态，任务结束前禁止重复提交和切换文件。
+// 读取、删除与恢复共用选择状态，任务结束前禁止重复提交和切换文件。
 async function run(kind: string, task: () => Promise<void>) {
   if (!alive || locked.value) return
   pending.value = kind
@@ -148,7 +170,7 @@ async function run(kind: string, task: () => Promise<void>) {
   success.value = ''
   try { await task() }
   catch (e) {
-    if (alive) error.value = e instanceof Error ? e.message : String(e)
+    if (alive) error.value = success.value + (e instanceof Error ? e.message : String(e))
   } finally {
     if (alive) {
       pending.value = ''
@@ -157,38 +179,68 @@ async function run(kind: string, task: () => Promise<void>) {
   }
 }
 
+async function showFile(file: string) {
+  active.value = file
+  snapshot.value = undefined
+  const result = await call('ReadSnapshot', file)
+  if (alive) snapshot.value = result
+}
+
+async function reloadFiles(file: string, index?: number) {
+  snapshot.value = undefined
+  // 备份目录不可用时仍允许读取系统原文，避免把查看和恢复绑定在一起。
+  try {
+    const items = await call('Backups')
+    if (!alive) return
+    records.value = items
+    listError.value = false
+    if (index !== undefined) file = items[Math.min(index, items.length - 1)]?.file ?? ''
+    if (file && !items.some(item => item.file === file)) {
+      file = ''
+      error.value = '所选备份已不存在，已切回当前系统文件。'
+    }
+  } catch (e) {
+    if (!alive) return
+    records.value = []
+    listError.value = true
+    error.value = success.value + '无法读取备份列表：' + (e instanceof Error ? e.message : String(e))
+    file = ''
+  }
+  await showFile(file)
+}
+
 function readFiles(kind: 'initial' | 'reload' | 'select' | 'backup', file = '') {
   return run(kind, async () => {
+    if (kind === 'select') return showFile(file)
     if (kind === 'backup') {
       file = await call('BackupCurrent', label.value.trim())
       if (!alive) return
       label.value = ''
       success.value = '已新增一份手动备份，之前的备份均已保留。'
     }
-    snapshot.value = undefined
-    if (kind !== 'select') {
-      // 备份目录不可用时仍允许读取系统原文，避免把查看和恢复绑定在一起。
-      try {
-        const items = await call('Backups')
-        if (!alive) return
-        records.value = items
-        listError.value = false
-        if (kind === 'initial' && props.page === 'history') file = items[0]?.file ?? ''
-        if (file && !items.some(item => item.file === file)) {
-          file = ''
-          error.value = '所选备份已不存在，已切回当前系统文件。'
-        }
-      } catch (e) {
-        if (!alive) return
-        records.value = []
-        listError.value = true
-        error.value = success.value + '无法读取备份列表：' + (e instanceof Error ? e.message : String(e))
-        file = ''
-      }
-    }
-    active.value = file
-    const result = await call('ReadSnapshot', file)
-    if (alive) snapshot.value = result
+    await reloadFiles(file, kind === 'initial' && props.page === 'history' ? 0 : undefined)
+  })
+}
+
+function confirmDelete(item: Backup) {
+  return run('confirmDelete', async () => {
+    // 正在查看的备份以屏幕上的版本为准，不能悄悄换成磁盘上的新内容。
+    if (active.value !== item.file || !snapshot.value) await showFile(item.file)
+    if (!alive || !snapshot.value) return
+    deletion.value = { ...item, size: snapshot.value.size, revision: snapshot.value.revision }
+  })
+}
+
+function deleteBackup() {
+  const target = deletion.value
+  if (!target) return
+  return run('delete', async () => {
+    await call('DeleteBackup', target.file, target.revision)
+    if (!alive) return
+    deletion.value = undefined
+    success.value = '已删除这份备份，当前 hosts 未更改。'
+    // 保持列表位置，删掉最后一份后展示当前系统文件。
+    await reloadFiles('', records.value.findIndex(item => item.file === target.file))
   })
 }
 
@@ -237,21 +289,27 @@ onBeforeUnmount(() => {
 .files { display: grid; grid-template-columns: clamp(196px, 24%, 17rem) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
 aside, .document { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 aside { border-right: 1px solid var(--border); background: var(--sidebar); padding: .76rem .58rem .5rem; }
-.current, .record { width: 100%; text-align: left; padding: .58rem .72rem; border-radius: .55rem; }
+.current, .pick { width: 100%; text-align: left; padding: .58rem .72rem; border-radius: .55rem; }
 .current { font-weight: 580; }
-.current:hover, .record:hover { background: var(--hover); }
+.current:hover, .record:hover .pick[aria-pressed=false] { background: var(--hover); }
 aside button[aria-pressed=true] { background: var(--selected); color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
 h3 { font-size: .76rem; font-weight: 560; color: var(--secondary); margin: .68rem .55rem .38rem; border-top: 1px solid var(--border); padding-top: .58rem; }
 h3 span { margin-left: auto; font-family: var(--mono); }
 .history { flex: 1; overflow-y: auto; min-height: 0; }
-.record { display: block; margin-bottom: .22rem; font-size: .81rem; }
+.record { position: relative; margin-bottom: .22rem; font-size: .81rem; }
+.record .row-label { padding-right: 1.75rem; min-height: 1.35rem; }
+.trash { position: absolute; top: .37rem; right: .36rem; width: 1.75rem; height: 1.75rem; color: var(--secondary); }
+.trash svg { width: .93rem; height: .93rem; }
+.trash:enabled:hover, .trash:focus-visible { color: var(--bad); background: var(--bad-bg); }
+.delete-info { display: grid; gap: .16rem; margin: .7rem 0; padding: .65rem .8rem; background: var(--sidebar); border-radius: .52rem; overflow-wrap: anywhere; }
+.delete-info span { color: var(--secondary); font-size: .84rem; }
 .row-label { gap: .4rem; }
 .kind { font-size: .7rem; padding: .05rem .38rem; border-radius: .3rem; color: var(--secondary); background: var(--hover); white-space: nowrap; }
 .kind.manual { background: var(--good-bg); color: var(--good); }
 time, .detail, .meta, .scope, .hint { font-size: .78rem; color: var(--secondary); }
 time { display: block; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .record time { margin-top: .24rem; font-size: min(.77rem, 14px); }
-.record[aria-pressed=true] time { color: var(--accent); }
+.pick[aria-pressed=true] time { color: var(--accent); }
 .empty-list { font-size: .81rem; margin: .5rem; line-height: 1.7; color: var(--soft); }
 .empty-view { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .74rem; color: var(--secondary); }
 .document-head, .document-footer { padding: .65rem 1rem; flex-shrink: 0; }
@@ -271,9 +329,9 @@ time { display: block; font-variant-numeric: tabular-nums; white-space: nowrap; 
   .bar input { flex: 1; min-width: 5rem; }
   .bar strong { font-size: .8rem; }
   .meta:has(+ .scope) { display: none; }
-  .btn { font-size: .8rem; padding-inline: .55rem; }
+  :where(.bar, .document, .restore-footer) .btn { font-size: .8rem; padding-inline: .55rem; }
   aside { padding-inline: .36rem; }
-  .record { padding-inline: .54rem; }
+  .pick { padding-inline: .54rem; }
   .save svg { display: none; }
 }
 @container archive (width < 39rem) {
@@ -281,6 +339,6 @@ time { display: block; font-variant-numeric: tabular-nums; white-space: nowrap; 
   .files { grid-template-columns: 168px minmax(0, 1fr); }
   .record time { font-size: 12px; }
   .scope { font-size: 0; }
-  .hint { display: none; }
+  .document-footer > .hint { display: none; }
 }
 </style>

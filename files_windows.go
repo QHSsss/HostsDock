@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,12 +11,62 @@ import (
 	"strings"
 
 	"github.com/QHSsss/HostsDock/internal/hosts"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
 type Imported struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+}
+
+func deleteBackupFile(dir, name, revision string) error {
+	// 固定备份目录，不跟随目录链接，也不允许删除过程中调换目录。
+	parent, err := windows.CreateFile(windows.StringToUTF16Ptr(dir), windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return fmt.Errorf("无法打开备份目录：%w", err)
+	}
+	defer windows.CloseHandle(parent)
+	var info windows.ByHandleFileInformation
+	if err = windows.GetFileInformationByHandle(parent, &info); err != nil || info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != windows.FILE_ATTRIBUTE_DIRECTORY {
+		return errors.New("备份目录无效或指向其他位置，已停止删除")
+	}
+
+	path := filepath.Join(dir, name)
+	handle, err := windows.CreateFile(windows.StringToUTF16Ptr(path), windows.GENERIC_READ|windows.DELETE,
+		0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return errors.New("这份备份已不存在，请重新读取列表")
+	}
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return errors.New("备份正被其他程序占用，请稍后重试")
+	}
+	if err != nil {
+		return fmt.Errorf("无法打开待删除的备份：%w", err)
+	}
+	file := os.NewFile(uintptr(handle), path)
+	defer file.Close()
+	if err = windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return err
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_READONLY) != 0 || info.NumberOfLinks != 1 {
+		return errors.New("备份为只读、链接或特殊文件，已停止删除")
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, hosts.MaxFile+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > hosts.MaxFile || hosts.Digest(raw) != revision {
+		return errors.New("备份内容已变化，请重新读取并确认")
+	}
+	// 校验与删除使用同一独占句柄，只删除用户刚刚核对过的文件。
+	remove := byte(1)
+	if err = windows.SetFileInformationByHandle(handle, windows.FileDispositionInfo, &remove, 1); err != nil {
+		return fmt.Errorf("删除备份失败：%w", err)
+	}
+	return nil
 }
 
 func (s *Service) Import() (Imported, error) {
@@ -31,7 +83,12 @@ func (s *Service) Import() (Imported, error) {
 	if err != nil {
 		return Imported{}, err
 	}
-	content, err := importText(doc.Base)
+	// 整份替换后，实际映射都在标记内。导入时只取文本，避免嵌套软件标记。
+	source := doc.Base
+	if doc.Whole {
+		source = []byte(doc.Rules())
+	}
+	content, err := importText(source)
 	if err != nil {
 		return Imported{}, err
 	}

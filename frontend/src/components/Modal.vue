@@ -30,8 +30,9 @@ dialog { padding: 0; border: 1px solid var(--border); box-shadow: 0 22px 70px #1
 dialog[open] { display: flex; flex-direction: column; }
 dialog.wide { width: min(46rem, 90vw); }
 dialog.archive { width: min(72rem, 95vw); max-height: calc(100vh - 28px); }
-dialog.archive header { padding: .7rem 1.1rem; }
-dialog.archive .modal-body { padding: 0; border-top: 1px solid var(--border); }
+/* 备份中心内还会打开确认框，紧凑布局只作用于外层弹窗自身。 */
+dialog.archive > header { padding: .7rem 1.1rem; }
+dialog.archive > .modal-body { padding: 0; border-top: 1px solid var(--border); }
 dialog::backdrop { background: #0e1c3c53; }
 header, footer { display: flex; align-items: center; gap: .6rem; flex-shrink: 0; }
 header { padding: 1.18rem 1.36rem .7rem; justify-content: space-between; }

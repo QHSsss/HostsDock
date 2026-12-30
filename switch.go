@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -14,19 +15,26 @@ import (
 )
 
 type Machine struct {
-	Active   string `json:"active"`
-	Revision string `json:"revision"`
-	Changed  bool   `json:"changed"`
-	Problem  string `json:"problem"`
+	Active        string `json:"active"`
+	Revision      string `json:"revision"`
+	Changed       bool   `json:"changed"`
+	CommonChanged bool   `json:"commonChanged"`
+	Problem       string `json:"problem"`
+}
+
+type CommonDiff struct {
+	Before string `json:"before"`
+	After  string `json:"after"`
 }
 
 type Preview struct {
-	Token        string `json:"token"`
-	Before       string `json:"before"`
-	After        string `json:"after"`
-	Target       string `json:"target"`
-	BeforeFormat string `json:"beforeFormat,omitempty"`
-	AfterFormat  string `json:"afterFormat,omitempty"`
+	Token        string      `json:"token"`
+	Before       string      `json:"before"`
+	After        string      `json:"after"`
+	Target       string      `json:"target"`
+	BeforeFormat string      `json:"beforeFormat"`
+	AfterFormat  string      `json:"afterFormat"`
+	Common       *CommonDiff `json:"common,omitempty"`
 }
 
 type Outcome struct {
@@ -41,6 +49,7 @@ type pendingChange struct {
 	libraryRevision string
 	expectedSystem  string
 	restore         *RestoreRequest
+	original        []byte
 }
 
 type Service struct {
@@ -72,7 +81,16 @@ func (s *Service) machine(lib Library) Machine {
 		return Machine{Problem: err.Error()}
 	}
 	expected, err := lib.rules(doc.Active)
-	return Machine{Active: doc.Active, Revision: doc.Revision, Changed: err != nil || doc.Content != expected}
+	changed := err != nil || doc.Rules() != expected
+	commonChanged := changed
+	if doc.Common != nil {
+		commonChanged = *doc.Common != strings.TrimRight(hosts.Normalise(lib.Profiles[0].Content), "\n")
+	}
+	// 单独应用公共规则时，保留系统原文就是预期结果。
+	if doc.Active != "" && doc.Active != "common" && (!doc.Whole || len(doc.Base) != 0) {
+		changed = true
+	}
+	return Machine{Active: doc.Active, Revision: doc.Revision, Changed: changed || commonChanged, CommonChanged: commonChanged}
 }
 
 func (s *Service) Open() (Library, error) {
@@ -130,6 +148,25 @@ func (s *Service) Save(next Library) (Library, error) {
 	return updated, nil
 }
 
+const originalFile = "before-switch.bin"
+
+func (s *Service) originalHosts(external []byte) ([]byte, error) {
+	// 原文件独立于可删除的历史备份。校验失败时不能把空内容当成原文件写回。
+	data, err := hosts.Read(filepath.Join(s.baseDir, originalFile), hosts.MaxFile+65)
+	checksum, raw, ok := bytes.Cut(data, []byte("\n"))
+	if err != nil || !ok || string(checksum) != hosts.Digest(raw) {
+		return nil, errors.New("找不到完整的切换前原文件，已停止写入。请从「备份与恢复」预览并恢复整份文件")
+	}
+	// 整份切换之后，其他程序仍可能在标记外追加内容。停用时一并保留。
+	if len(external) != 0 {
+		if len(raw) != 0 && raw[len(raw)-1] != '\n' {
+			raw = append(raw, '\r', '\n')
+		}
+		raw = append(raw, external...)
+	}
+	return raw, nil
+}
+
 func (s *Service) Preview(id string, restore *RestoreRequest, revision, libraryRevision string) (Preview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -153,6 +190,8 @@ func (s *Service) Preview(id string, restore *RestoreRequest, revision, libraryR
 		return Preview{}, hosts.ErrChanged
 	}
 	change := hosts.Change{Revision: revision, Target: id}
+	var commonDiff *CommonDiff
+	startsWhole := false
 	if restore != nil {
 		if id != "" {
 			return Preview{}, errors.New("恢复备份时不能同时切换环境")
@@ -161,29 +200,58 @@ func (s *Service) Preview(id string, restore *RestoreRequest, revision, libraryR
 		if err != nil {
 			return Preview{}, err
 		}
-		if restore.Scope == "full" {
-			// 整份恢复只接受本地已选备份，前端不能直接提交文件内容。
-			change.Full = data
-		} else {
-			archived, err := hosts.Parse(data)
-			if err != nil {
-				return Preview{}, err
-			}
-			change.Target, change.Content = archived.Active, archived.Content
-		}
-	} else {
-		change.Content, err = lib.rules(id)
+		archived, err := hosts.Parse(data)
 		if err != nil {
 			return Preview{}, err
 		}
-		if id != "" && id != "common" {
-			common := strings.TrimRight(hosts.Normalise(lib.Profiles[0].Content), "\n")
-			if common != "" {
-				change.EnvironmentLine = strings.Count(common, "\n") + 3
+		if restore.Scope == "full" {
+			// 整份恢复只接受本地已选备份，前端不能直接提交文件内容。
+			change.Full = data
+			startsWhole = archived.Whole && !doc.Whole
+		} else {
+			change.Target, change.Common, change.Content = archived.Active, archived.Common, archived.Content
+		}
+	} else if id == "common" {
+		common := strings.TrimRight(hosts.Normalise(lib.Profiles[0].Content), "\n")
+		commonDiff = &CommonDiff{After: common}
+		if doc.Active == "" {
+			// 没有启用环境时只追加公共区，原始系统映射仍然有效。
+			change.Content = common
+		} else {
+			// 旧版文件只借助已保存配置定位边界，实际写入始终取当前文件里的环境。
+			saved, _ := lib.find(doc.Active)
+			change.Target = ""
+			change.Full, commonDiff.Before, err = doc.UpdateCommon(common, saved.Content)
+			if errors.Is(err, hosts.ErrNoRules) && doc.Active == "common" {
+				// 旧版可能用公共规则覆盖过整份文件。还原原件时必须展示完整差异。
+				if doc.Whole {
+					commonDiff = nil
+				} else {
+					commonDiff.After = ""
+				}
+			} else if err != nil {
+				return Preview{}, err
 			}
+		}
+	} else if id != "" {
+		profile, ok := lib.find(id)
+		if !ok {
+			return Preview{}, errors.New("该配置已不存在，请刷新配置列表")
+		}
+		change.Replace = true
+		startsWhole = !doc.Whole
+		change.Common, change.Content = &lib.Profiles[0].Content, profile.Content
+	}
+	if doc.Whole && change.Full == nil && change.Target == "" {
+		change.Full, err = s.originalHosts(doc.Base)
+		if err != nil {
+			return Preview{}, err
 		}
 	}
 	next, err := doc.Render(change)
+	if id == "common" && errors.Is(err, hosts.ErrNoRules) {
+		return Preview{}, errors.New("公共规则中没有可应用的域名映射，系统文件保持不变")
+	}
 	if err != nil {
 		return Preview{}, err
 	}
@@ -193,18 +261,25 @@ func (s *Service) Preview(id string, restore *RestoreRequest, revision, libraryR
 		}
 		return Preview{}, errors.New("当前已经是这份配置，无需再次写入")
 	}
-	view := Preview{Token: randomID(), Before: doc.Content, After: change.Content, Target: change.Target}
+	// 公共规则默认只对比更新段，两个全文页签仍展示写入前后的真实文件。
+	view := Preview{Token: randomID(), Target: change.Target, Common: commonDiff}
+	if commonDiff != nil && doc.Active != "" && (doc.Active != "common" || commonDiff.After != "") {
+		view.Target = doc.Active
+	}
+	view.Before, view.BeforeFormat, err = displayText(raw)
+	if err != nil {
+		return Preview{}, err
+	}
+	view.After, view.AfterFormat, err = displayText(next)
+	if err != nil {
+		return Preview{}, err
+	}
 	plan := &pendingChange{token: view.Token, change: change, libraryRevision: lib.Revision, expectedSystem: hosts.Digest(next)}
+	if startsWhole {
+		// 旧版文件只取软件标记外的原文。连续切换环境不能覆盖第一次保存的原件。
+		plan.original = append([]byte(hosts.Digest(doc.Base)+"\n"), doc.Base...)
+	}
 	if restore != nil {
-		// 两种恢复范围都展示最终完整文件，让用户能核对软件管理区以外的行。
-		view.Before, view.BeforeFormat, err = displayText(raw)
-		if err != nil {
-			return Preview{}, err
-		}
-		view.After, view.AfterFormat, err = displayText(next)
-		if err != nil {
-			return Preview{}, err
-		}
 		source := *restore
 		plan.restore = &source
 	}
@@ -247,6 +322,11 @@ func (s *Service) Apply(token string) (Outcome, error) {
 	}
 	if _, err = s.saveBackup(raw, false, ""); err != nil {
 		return Outcome{}, fmt.Errorf("已停止写入，%w", err)
+	}
+	if plan.original != nil {
+		if err := saveBytes(filepath.Join(s.baseDir, originalFile), plan.original); err != nil {
+			return Outcome{}, fmt.Errorf("无法保存切换前的原文件，已停止写入：%w", err)
+		}
 	}
 	warning, err := s.commit(plan.change)
 	if errors.Is(err, errCancelled) {

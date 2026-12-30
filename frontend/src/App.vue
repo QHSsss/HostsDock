@@ -9,14 +9,15 @@
   </div>
   <div v-else class="app-layout" :aria-busy="!!busy">
     <ProfileSidebar :profiles="profiles" :selected="selected" :dirty="dirty" :active="machine.active" :busy="busy" :version="version"
-                    @create="edit('new')" @rename="edit('rename', $event)" @select="select" @reorder="reorder"
+                    @create="edit('new')" @rename="edit('rename', $event)" @remove="confirmRemoval" @select="select" @reorder="reorder"
                     @import="importFile" @snapshots="open({ kind: 'snapshots', page: $event, title: '当前 hosts 与备份' })"
                     @settings="open({ kind: 'settings', title: '设置' })" />
     <main>
       <WorkspaceHeader :profile="current" :busy="busy" :dirty="dirty.includes(selected)" :unsaved-target="unsavedTarget"
-                       :active="machine.active === selected" :changed="machine.changed" :unavailable="!!machine.problem || !machine.revision"
-                       @rename="edit('rename')" @copy="edit('copy')" @export="exportFile" @save="save" @preview="preview(target)"
-                       @remove="open({ kind: 'remove', title: '删除配置' })" />
+                       :active="selected === 'common' ? !!machine.active : machine.active === selected"
+                       :changed="selected === 'common' ? machine.commonChanged : machine.changed" :unavailable="!!machine.problem || !machine.revision"
+                       @rename="edit('rename')" @copy="edit('copy')" @export="exportFile" @save="save" @preview="preview(selected)"
+                       @remove="confirmRemoval(current)" />
       <div v-if="machine.problem" class="system-alert">
         <CircleAlert :size="16" /><span>{{ machine.problem }}</span>
         <button class="link" :disabled="!!busy || refreshing" @click="refresh">{{ refreshing ? '读取中…' : '重试' }}</button>
@@ -50,8 +51,12 @@
     <Preferences v-else-if="panel.kind === 'settings'" :model-value="prefs" @busy="dialogBusy = $event" />
     <SnapshotCenter v-else-if="panel.kind === 'snapshots'" :page="panel.page" :prefs="prefs" :library-revision="library.revision"
                     :applying="busy === 'apply'" @busy="dialogBusy = $event" @apply="apply" @save-as="edit('import', undefined, $event)" />
-    <RuleDiff v-else-if="panel.kind === 'preview'" :data="panel.data" :name="previewName" />
-    <p v-else-if="panel.kind === 'remove'">确定删除「{{ current?.name }}」吗？这份本地配置及未保存的编辑将一并移除。</p>
+    <RuleDiff v-else-if="panel.kind === 'preview'" :data="panel.data" :name="previewName" :prefs="prefs" />
+    <template v-else-if="panel.kind === 'remove'">
+      <p>确定删除配置「<strong>{{ panel.profile.name }}</strong>」吗？</p>
+      <p v-if="dirty.includes(panel.profile.id)" class="removal-note problem">这份配置有未保存的修改，删除后将一并丢失。</p>
+      <p v-else class="removal-note hint">只删除这份本地配置，当前 hosts 和备份不受影响。</p>
+    </template>
     <p v-else-if="panel.kind === 'exit'">共有 {{ dirty.length }} 份配置尚未保存。退出前是否保存到本地？</p>
 
     <template v-if="panel.kind !== 'snapshots' && panel.kind !== 'settings'" #footer>
@@ -60,9 +65,12 @@
         <LoaderCircle v-if="busy" class="spin" />保存
       </button>
       <button v-else-if="panel.kind === 'preview'" class="btn primary" :disabled="!!busy" @click="apply(panel.data.token)">
-        <LoaderCircle v-if="busy" class="spin" /><ShieldCheck v-else />{{ busy ? '写入中…' : panel.data.target ? '确认应用' : '确认停用' }}
+        <LoaderCircle v-if="busy" class="spin" /><ShieldCheck v-else />{{ busy ? '写入中…' : panel.data.common ? '确认更新公共规则' : panel.data.target ? '确认替换' : '确认停用并还原' }}
       </button>
-      <button v-else-if="panel.kind === 'remove'" class="btn destructive" :disabled="!!busy" @click="remove"><LoaderCircle v-if="busy" class="spin" />确认删除</button>
+      <button v-else-if="panel.kind === 'remove'" class="btn destructive" :disabled="!!busy" @click="remove">
+        <LoaderCircle v-if="busy === 'remove'" class="spin" /><Trash2 v-else />
+        {{ busy === 'remove' ? '删除中…' : '确认删除' }}
+      </button>
       <template v-else-if="panel.kind === 'exit'">
         <button class="btn" :disabled="!!busy" @click="close(false)"><LoaderCircle v-if="busy === 'exit'" class="spin" />放弃修改</button>
         <button class="btn primary" :disabled="!!busy" @click="close(true)"><LoaderCircle v-if="busy === 'save-all'" class="spin" />保存并退出</button>
@@ -73,7 +81,7 @@
 
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
-import { CircleAlert, CircleCheck, LoaderCircle, Power, RefreshCw, ShieldCheck, X } from '@lucide/vue'
+import { CircleAlert, CircleCheck, LoaderCircle, Power, RefreshCw, ShieldCheck, Trash2, X } from '@lucide/vue'
 import { useWorkspace } from './useWorkspace'
 import HostEditor from './components/HostEditor.vue'
 import ProfileSidebar from './components/ProfileSidebar.vue'
@@ -85,9 +93,9 @@ import RuleDiff from './components/RuleDiff.vue'
 import SnapshotCenter from './components/SnapshotCenter.vue'
 
 const {
-  activeName, apply, busy, close, content, current, dirty, edit, exportFile, fonts,
+  activeName, apply, busy, close, confirmRemoval, content, current, dirty, edit, exportFile, fonts,
   importFile, library, load, loadingError, machine, modalError, notice, open, panel, prefs, preview, profiles,
-  refresh, refreshing, remove, reorder, save, saveProfile, select, selected, target, unsavedTarget, version,
+  refresh, refreshing, remove, reorder, save, saveProfile, select, selected, unsavedTarget, version,
 } = useWorkspace()
 const cursor = shallowRef({ line: 1, column: 1 })
 const dialogBusy = shallowRef(false)
@@ -99,6 +107,7 @@ const previewName = computed(() => {
 </script>
 
 <style scoped>
+.removal-note { margin-top: .55rem; font-size: .84rem; }
 .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .8rem; padding: 2rem; text-align: center; color: var(--secondary); height: 100%; }
 .loading-screen h1 { font-size: 1.3rem; }
 .app-layout { display: grid; grid-template-columns: clamp(14.5rem, 22vw, 19rem) minmax(0, 1fr); height: 100%; grid-template-rows: minmax(0, 1fr); }

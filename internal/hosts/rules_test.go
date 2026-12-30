@@ -49,6 +49,36 @@ func TestSwitchAndDisablePreserveBase(t *testing.T) {
 	}
 }
 
+func TestWholeSwitchUsesOnlyRequestedRules(t *testing.T) {
+	doc, err := Parse([]byte("192.0.2.197 APP.example.test legacy.test\n# outside\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := Change{Revision: doc.Revision, Target: testID, Content: "127.0.0.1 shared.test\n\n" + sample, Replace: true}
+	raw, err := doc.Render(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := Parse(raw)
+	if err != nil || !active.Whole || active.Active != testID || len(active.Base) != 0 || active.Content != next.Content {
+		t.Fatalf("incomplete switch: %+v %v", active, err)
+	}
+	if _, err = active.Render(Change{Revision: active.Revision}); err == nil {
+		t.Fatal("disabled without the original file")
+	}
+	common := "127.0.0.1 conflict.test"
+	next.Common, next.Content = &common, "192.0.2.1 conflict.test"
+	if _, err = doc.Render(next); err == nil || !strings.Contains(err.Error(), "公共规则第 1 行和当前环境第 1 行") {
+		t.Fatalf("conflicting new rules accepted: %v", err)
+	}
+	if _, err = doc.Render(Change{Revision: doc.Revision, Replace: true, Full: []byte{}}); err == nil {
+		t.Fatal("combined replacement and restore accepted")
+	}
+	if _, err = Parse([]byte(start + testID + " 0 unknown\n" + sample + "\n" + end + "\n")); err == nil {
+		t.Fatal("unknown mode accepted")
+	}
+}
+
 func TestThirdPartyAppend(t *testing.T) {
 	doc, _ := Parse([]byte("# outside"))
 	b, err := doc.Render(Change{Revision: doc.Revision, Target: testID, Content: sample})
@@ -62,6 +92,58 @@ func TestThirdPartyAppend(t *testing.T) {
 	}
 	if _, err = next.Render(Change{Revision: doc.Revision}); !errors.Is(err, ErrChanged) {
 		t.Fatal("stale preview accepted")
+	}
+}
+
+func TestUpdateCommonPreservesLiveBytes(t *testing.T) {
+	prefix := "\ufeff# 原有内容\r\n" + start + testID + " 0 full\r\n"
+	suffix := divider + "\r\n# 本地\n\n192.0.2.19 app.test  \r\n" + end + "\n# added later"
+	for _, common := range []string{"", "# 新规则\n127.0.0.1 shared.test", "# 仅注释"} {
+		doc, err := Parse([]byte(prefix + "127.0.0.1 old.test\r\n" + suffix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, old, err := doc.UpdateCommon(common, "192.0.2.99 saved.test")
+		if err != nil || old != "127.0.0.1 old.test" {
+			t.Fatalf("common preview: %q %v", old, err)
+		}
+		middle := ""
+		if common != "" {
+			middle = strings.ReplaceAll(common, "\n", "\r\n") + "\r\n"
+		}
+		if string(raw) != prefix+middle+suffix {
+			t.Fatalf("changed bytes outside public rules: %q", raw)
+		}
+	}
+	doc, _ := Parse([]byte(prefix + suffix))
+	if _, _, err := doc.UpdateCommon("127.0.0.1 APP.TEST", ""); err == nil || !strings.Contains(err.Error(), "当前环境第 3 行") {
+		t.Fatalf("missed live conflict: %v", err)
+	}
+	if _, _, err := doc.UpdateCommon("127.0.0.1 safe.test\n"+divider, ""); err == nil {
+		t.Fatal("accepted a user-supplied separator")
+	}
+	if _, err := Parse([]byte(prefix + divider + "\n" + suffix)); err == nil {
+		t.Fatal("accepted duplicate separators")
+	}
+}
+
+func TestUpdateLegacyCommonRequiresExactEnvironment(t *testing.T) {
+	prefix := start + testID + " 0 full\r\n"
+	environment := "# dev\n\n192.0.2.2 app.test\r\n" + end + "\r\n"
+	for _, old := range []string{"", "# 原有\n\n127.0.0.1 old.test\r\n\r\n"} {
+		doc, err := Parse([]byte(prefix + old + environment))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mismatch := range []string{"", "192.0.2.99 changed.test"} {
+			if raw, _, err := doc.UpdateCommon("127.0.0.1 new.test", mismatch); err == nil || raw != nil {
+				t.Fatal("rewrote ambiguous legacy content")
+			}
+		}
+		data, before, err := doc.UpdateCommon("127.0.0.1 new.test", "# dev\r\n\r\n192.0.2.2 app.test\n")
+		if err != nil || before != strings.TrimRight(Normalise(old), "\n") || string(data) != prefix+"127.0.0.1 new.test\r\n"+divider+"\r\n"+environment {
+			t.Fatalf("legacy migration: %q %q %v", before, data, err)
+		}
 	}
 }
 

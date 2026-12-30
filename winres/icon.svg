@@ -1,14 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <defs>
-    <linearGradient id="bg" x1="0" x2=".9" y1="0" y2="1">
-      <stop stop-color="#438aff"/>
-      <stop offset=".58" stop-color="#2254e6"/>
-      <stop offset="1" stop-color="#2639bd"/>
+    <linearGradient id="base" x1="0.12" y1="0" x2=".88" y2="1">
+      <stop stop-color="#214580"/>
+      <stop offset=".56" stop-color="#0c1d40"/>
+      <stop offset="1" stop-color="#08132c"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".3" y1="0" x2=".7" y2="1">
+      <stop stop-color="#4677a9"/>
+      <stop offset="1" stop-color="#10173c"/>
+    </linearGradient>
+    <linearGradient id="sky" x1=".27" y1="0" x2=".62" y2="1">
+      <stop stop-color="#78ffef"/>
+      <stop offset=".48" stop-color="#1be0f1"/>
+      <stop offset="1" stop-color="#1590ff"/>
+    </linearGradient>
+    <linearGradient id="ice" x1=".12" y1="0" x2=".72" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".56" stop-color="#f0f8ff"/>
+      <stop offset="1" stop-color="#b2dbff"/>
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="248" height="248" rx="60" fill="url(#bg)"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="22">
-    <path d="M53 91H202L165 54" stroke="#fff"/>
-    <path d="M203 165H54L91 202" stroke="#a2edff"/>
-  </g>
+  <rect x="5" y="5" width="246" height="246" rx="60" stroke="url(#rim)" stroke-width="3" fill="url(#base)"/>
+  <path fill="url(#ice)" d="M48 72a22 22 0 0 1 44 0v36h22l20 20-20 20H92v36a22 22 0 0 1-44 0Z"/>
+  <path fill="url(#sky)" d="M208 184a22 22 0 0 1-44 0v-36h-32l20-20-20-20h32V72a22 22 0 0 1 44 0Z"/>
 </svg>

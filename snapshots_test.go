@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QHSsss/HostsDock/internal/hosts"
 )
@@ -125,6 +126,118 @@ func TestSnapshotIsolation(t *testing.T) {
 	}
 	if now, err := os.ReadFile(s.systemFile); err != nil || !bytes.Equal(now, current) {
 		t.Fatal("failed restore changed system")
+	}
+}
+
+func TestDeleteBackupOnlyConfirmedFile(t *testing.T) {
+	s, lib := testService(t)
+	first, err := s.BackupCurrent("同名备份")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.BackupCurrent("同名备份")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 备注、内容和时间完全相同的记录必须仍能独立删除。
+	stamp := time.Now().Truncate(time.Second)
+	for _, name := range []string{first, second} {
+		if err = os.Chtimes(filepath.Join(s.baseDir, "backups", name), stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := s.ReadSnapshot(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := []byte("# later\n")
+	if err = os.WriteFile(s.systemFile, current, 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := &RestoreRequest{File: first, Revision: view.Revision, Scope: "full"}
+	preview, err := s.Preview("", req, hosts.Digest(current), lib.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteBackup(second, view.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.Backups(); err != nil || len(items) != 1 || items[0].File != first || s.pending == nil {
+		t.Fatalf("unrelated snapshot or preview affected: %v %v", items, err)
+	}
+	if err = s.DeleteBackup(second, view.Revision); err == nil {
+		t.Fatal("accepted a repeated deletion")
+	}
+	if err = s.DeleteBackup(first, view.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Apply(preview.Token); err == nil || !strings.Contains(err.Error(), "预览已失效") {
+		t.Fatalf("deleted backup retained a restore token: %v", err)
+	}
+	automatic, err := s.saveBackup(nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteBackup(automatic, hosts.Digest(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.Backups(); err != nil || len(items) != 0 {
+		t.Fatalf("remaining backups: %v %v", items, err)
+	}
+	if raw, err := os.ReadFile(s.systemFile); err != nil || !bytes.Equal(raw, current) {
+		t.Fatal("deletion changed current hosts")
+	}
+	if after, err := s.Open(); err != nil || after.Revision != lib.Revision {
+		t.Fatal("deletion changed saved profiles")
+	}
+}
+
+func TestDeleteBackupGuards(t *testing.T) {
+	s, _ := testService(t)
+	name, err := s.BackupCurrent("确认前")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.ReadSnapshot(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"", s.systemFile, "../hosts", "../backups/" + name, "profiles.json", "another.bak"} {
+		if err := s.DeleteBackup(invalid, view.Revision); err == nil {
+			t.Fatalf("unsafe path accepted: %q", invalid)
+		}
+	}
+	if err = s.DeleteBackup(name, ""); err == nil {
+		t.Fatal("missing revision accepted")
+	}
+	s.write.Lock()
+	err = s.DeleteBackup(name, view.Revision)
+	s.write.Unlock()
+	if err == nil {
+		t.Fatal("deleted during a write")
+	}
+	path := filepath.Join(s.baseDir, "backups", name)
+	external := []byte("# externally changed\n")
+	if err = os.WriteFile(path, external, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteBackup(name, view.Revision); err == nil {
+		t.Fatal("deleted a modified backup")
+	}
+	if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, external) {
+		t.Fatal("modified backup lost")
+	}
+	if err = os.Link(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteBackup(name, hosts.Digest(external)); err == nil {
+		t.Fatal("deleted a hard link")
+	}
+	if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, external) {
+		t.Fatal("linked backup lost")
+	}
+	if current, err := s.ReadSnapshot(""); err != nil || current != view {
+		t.Fatal("invalid deletion changed system file")
 	}
 }
 

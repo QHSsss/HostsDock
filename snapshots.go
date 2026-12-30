@@ -106,6 +106,27 @@ func (s *Service) BackupCurrent(label string) (string, error) {
 	return s.saveBackup(raw, true, label)
 }
 
+func (s *Service) DeleteBackup(file, revision string) error {
+	// 查看时空编号代表当前系统文件，删除入口只接受完整的备份编号。
+	if !backupName.MatchString(file) || revision == "" {
+		return errors.New("请先选择并查看要删除的备份")
+	}
+	if !s.write.TryLock() {
+		return errors.New("正在写入或备份，请稍后再删除")
+	}
+	defer s.write.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := deleteBackupFile(filepath.Join(s.baseDir, "backups"), file, revision); err != nil {
+		return err
+	}
+	// 失效对应的恢复预览，避免同名文件重新出现后复用旧确认。
+	if s.pending != nil && s.pending.restore != nil && strings.EqualFold(s.pending.restore.File, file) {
+		s.pending = nil
+	}
+	return nil
+}
+
 // 空编号固定读取系统文件，非空编号只能读取本应用备份目录内的普通文件。
 func (s *Service) snapshotBytes(file string) ([]byte, error) {
 	if file == "" {
@@ -143,7 +164,7 @@ func (s *Service) SnapshotProfile(file, revision string) (Imported, error) {
 	}
 	// 另存为配置时保留正在生效的映射，去掉应用专用的边界行，防止下次嵌套写入。
 	data := doc.Base
-	if doc.Content != "" {
+	if rules := doc.Rules(); rules != "" {
 		base, _, err := displayText(doc.Base)
 		if err != nil {
 			return Imported{}, err
@@ -151,7 +172,7 @@ func (s *Service) SnapshotProfile(file, revision string) (Imported, error) {
 		if base != "" && !strings.HasSuffix(base, "\n") {
 			base += "\n"
 		}
-		data = []byte(base + doc.Content + "\n")
+		data = []byte(base + rules + "\n")
 	}
 	content, err := importText(data)
 	if err != nil {

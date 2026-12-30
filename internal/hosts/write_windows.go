@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -42,6 +43,7 @@ func Read(path string, limit int64) ([]byte, error) {
 }
 
 var replaceFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReplaceFileW")
+var errHostsBusy = errors.New("其他程序正在占用 hosts，暂时无法写入。请释放文件占用后重新应用")
 
 // 特权写入只有一个固定目标，不能由前端传入路径。
 func WriteSystem(change Change) error {
@@ -49,7 +51,36 @@ func WriteSystem(change Change) error {
 	if err != nil {
 		return err
 	}
-	return replaceRules(target, change)
+	// 短暂的扫描或读取不应打断切换。每次重试都重新核对用户预览的版本。
+	for _, delay := range []time.Duration{0, 100 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond} {
+		time.Sleep(delay)
+		err = replaceRules(target, change)
+		if !errors.Is(err, errHostsBusy) {
+			break
+		}
+	}
+	return err
+}
+
+func openHostsForChange(path string, target *uint16, access, share uint32) (*os.File, error) {
+	handle, err := windows.CreateFile(target, access, share, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return nil, errHostsBusy
+	}
+	if err != nil {
+		return nil, fmt.Errorf("无法打开 hosts 文件：%w", err)
+	}
+	file := os.NewFile(uintptr(handle), path)
+	var info windows.ByHandleFileInformation
+	if err = windows.GetFileInformationByHandle(handle, &info); err != nil {
+		file.Close()
+		return nil, err
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_READONLY) != 0 || info.NumberOfLinks != 1 {
+		file.Close()
+		return nil, errors.New("hosts 是只读文件、链接或特殊文件，已停止写入")
+	}
+	return file, nil
 }
 
 func replaceRules(path string, change Change) error {
@@ -67,20 +98,15 @@ func replaceRules(path string, change Change) error {
 		return err
 	}
 	// 允许系统正常读取和最终的原子替换，拒绝并发打开写句柄。
-	handle, err := windows.CreateFile(target, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	file, err := openHostsForChange(path, target, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE)
 	if err != nil {
-		return fmt.Errorf("无法锁定 hosts 文件：%w", err)
-	}
-	file := os.NewFile(uintptr(handle), path)
-	defer file.Close()
-	var info windows.ByHandleFileInformation
-	if err = windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return err
 	}
-	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_READONLY) != 0 || info.NumberOfLinks != 1 {
-		return errors.New("hosts 是只读文件、链接或特殊文件，已停止写入")
-	}
+	defer file.Close()
 	old, err := io.ReadAll(io.LimitReader(file, MaxFile+1))
+	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		return errHostsBusy
+	}
 	if err != nil {
 		return err
 	}
@@ -124,12 +150,78 @@ func replaceRules(path string, change Change) error {
 	if err != nil {
 		return err
 	}
-	// ReplaceFileW 保留系统文件的权限，不采用清空后重写。
+	// 优先原子替换，保留原文件权限。只有共享冲突才尝试原文件写入。
 	ok, _, callErr := replaceFile.Call(uintptr(unsafe.Pointer(target)), uintptr(unsafe.Pointer(replacement)), 0, 0, 0, 0)
 	runtime.KeepAlive(target)
 	runtime.KeepAlive(replacement)
+	if ok == 0 && errors.Is(callErr, windows.ERROR_SHARING_VIOLATION) {
+		// 先释放自己的只读句柄，它也会阻止后续打开写句柄。
+		if err := file.Close(); err != nil {
+			return err
+		}
+		return updateSharedHosts(path, target, opened, old, next)
+	}
 	if ok == 0 {
 		return fmt.Errorf("替换 hosts 失败：%w", callErr)
+	}
+	return nil
+}
+
+// 有些程序允许读写但不共享删除权，导致系统拒绝替换文件。
+func updateSharedHosts(path string, target *uint16, original os.FileInfo, old, next []byte) error {
+	file, err := openHostsForChange(path, target, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	handle := windows.Handle(file.Fd())
+	var lock windows.Overlapped
+	if err = windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, MaxFile+1, 0, &lock); err != nil {
+		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			return errHostsBusy
+		}
+		return fmt.Errorf("无法锁定 hosts，已停止写入：%w", err)
+	}
+	defer windows.UnlockFileEx(handle, 0, MaxFile+1, 0, &lock)
+
+	// 两次打开之间可能被调换文件或改写内容，必须在持锁后同时核对。
+	current, err := file.Stat()
+	if err != nil || !os.SameFile(original, current) {
+		return ErrChanged
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, MaxFile+1))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, old) {
+		return ErrChanged
+	}
+
+	writeAndVerify := func(data []byte) error {
+		// 先完整写入，再截掉旧尾部，避免打开文件时就清空原文。
+		if _, err := file.WriteAt(data, 0); err != nil {
+			return err
+		}
+		if err := file.Truncate(int64(len(data))); err != nil {
+			return err
+		}
+		if err := file.Sync(); err != nil {
+			return err
+		}
+		result, err := io.ReadAll(io.NewSectionReader(file, 0, MaxFile+1))
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(result, data) {
+			return errors.New("写入结果与预览不一致")
+		}
+		return nil
+	}
+	if err = writeAndVerify(next); err != nil {
+		if rollbackErr := writeAndVerify(old); rollbackErr != nil {
+			return fmt.Errorf("写入失败，无法确认原文已恢复，请核对写入前的自动备份：%v（回退：%v）", err, rollbackErr)
+		}
+		return fmt.Errorf("写入失败，已恢复原文：%w", err)
 	}
 	return nil
 }

@@ -22,9 +22,10 @@
       <button class="btn save" :disabled="!!busy || !dirty" title="仅保存到本地  Ctrl + S" @click="emit('save')">
         <LoaderCircle v-if="busy === 'save'" class="spin" /><Save v-else /><span>保存</span>
       </button>
-      <button class="btn primary" :disabled="!!busy || unavailable || (active && !changed && !unsavedTarget)" title="先预览改动，再确认写入" @click="emit('preview')">
+      <button class="btn primary" :disabled="!!busy || unavailable || (active && !changed && !unsavedTarget)"
+              :title="profile.id === 'common' ? '只更新公共规则，保留正在生效的环境' : '先预览整份 hosts，确认替换后才会写入'" @click="emit('preview')">
         <LoaderCircle v-if="busy === 'preview'" class="spin" /><Play v-else />
-        {{ unsavedTarget ? '保存并应用' : profile.id === 'common' ? '应用公共规则' : '应用此配置' }}
+        {{ profile.id === 'common' ? (dirty ? '保存并应用公共规则' : '应用公共规则') : unsavedTarget ? '保存并应用' : '应用此配置' }}
       </button>
     </div>
   </header>

@@ -17,6 +17,7 @@ export interface Machine {
   active: string
   revision: string
   changed: boolean
+  commonChanged: boolean
   problem: string
 }
 export interface Preview {
@@ -24,8 +25,9 @@ export interface Preview {
   before: string
   after: string
   target: string
-  beforeFormat?: string
-  afterFormat?: string
+  beforeFormat: string
+  afterFormat: string
+  common?: { before: string, after: string }
 }
 export interface Backup {
   file: string
@@ -64,6 +66,7 @@ interface Service {
   Apply(token: string): Outcome
   Backups(): Backup[]
   BackupCurrent(label: string): string
+  DeleteBackup(file: string, revision: string): void
   ReadSnapshot(file: string): Snapshot
   SnapshotProfile(file: string, revision: string): Pick<Profile, 'name'|'content'>
   SetAutostart(enabled: boolean): void

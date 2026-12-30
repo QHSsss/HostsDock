@@ -6,7 +6,8 @@ type Panel =
   | { kind: 'form', title: string, seed: Profile }
   | { kind: 'preview', title: string, data: Preview }
   | { kind: 'snapshots', title: string, page: 'current' | 'history' }
-  | { kind: 'settings' | 'remove' | 'exit', title: string }
+  | { kind: 'remove', title: string, profile: Profile }
+  | { kind: 'settings' | 'exit', title: string }
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -14,7 +15,7 @@ function message(error: unknown) {
 
 export function useWorkspace() {
   const library = shallowRef<Library>({ profiles: [], revision: '' })
-  const machine = shallowRef<Machine>({ active: '', revision: '', changed: false, problem: '' })
+  const machine = shallowRef<Machine>({ active: '', revision: '', changed: false, commonChanged: false, problem: '' })
   const version = shallowRef('')
   const selected = shallowRef('')
   const fonts = shallowRef<string[]>([])
@@ -51,8 +52,8 @@ export function useWorkspace() {
       else drafts[selected.value] = value
     },
   })
-  const target = computed(() => selected.value === 'common' && profiles.value.some(p => p.id === machine.value.active) ? machine.value.active : selected.value)
-  const unsavedTarget = computed(() => dirty.value.includes(target.value) || dirty.value.includes('common'))
+  // 更新公共规则不能顺带保存或应用生效环境里的草稿。
+  const unsavedTarget = computed(() => dirty.value.includes(selected.value) || dirty.value.includes('common'))
 
   function open(next?: Panel) {
     const leavingSnapshots = panel.value?.kind === 'snapshots' && !next
@@ -124,13 +125,18 @@ export function useWorkspace() {
     open({ kind: 'form', title: copy ? '复制配置' : imported ? '导入配置' : '新增配置', seed })
   }
 
-  async function persist(profiles: Profile[]) {
+  async function persist(profiles: Profile[], removedIndex?: number) {
     const result = await call('Save', { profiles, revision: library.value.revision })
     if (!alive) return
     library.value = result
     for (const id of dirty.value) {
       const saved = result.profiles.find(p => p.id === id)
       if (!saved || saved.content === drafts[id]) delete drafts[id]
+    }
+    if (removedIndex !== undefined) {
+      // 删除未生效的配置无需重读系统。列表与选中项同时更新，避免编辑区短暂变空。
+      if (!current.value) selected.value = result.profiles[Math.min(removedIndex, result.profiles.length - 1)].id
+      return
     }
     if (machine.value.active) {
       const status = await call('Inspect')
@@ -151,12 +157,22 @@ export function useWorkspace() {
       notify('配置已保存')
     })
   }
+  function confirmRemoval(profile: Profile) {
+    if (!alive || busy.value || panel.value || profile.id === 'common' || profile.id === machine.value.active) return
+    open({ kind: 'remove', title: '删除配置', profile })
+  }
   function remove() {
+    if (panel.value?.kind !== 'remove') return
+    // 侧栏可直接删除未选中的条目，提交时只认确认框里的配置编号。
+    const { id } = panel.value.profile
     return perform('remove', async () => {
-      const items = profiles.value.filter(p => p.id !== selected.value)
-      await persist(items)
+      const items = [...profiles.value]
+      const index = items.findIndex(item => item.id === id)
+      if (index <= 0) throw new Error('请选择有效的环境配置')
+      if (id === machine.value.active) throw new Error('请先停用当前环境，再删除配置')
+      items.splice(index, 1)
+      await persist(items, index)
       if (!alive) return
-      selected.value = items[1]?.id ?? 'common'
       open()
       notify('配置已删除')
     })
@@ -199,11 +215,13 @@ export function useWorkspace() {
         if (!alive) return
       }
       const data = await call('Preview', id, null, machine.value.revision, library.value.revision)
-      if (alive) open({ kind: 'preview', title: id ? '应用配置' : '停用全部规则', data })
+      const title = data.common ? '预览公共规则' : data.target ? '预览整份替换' : '预览停用与还原'
+      if (alive) open({ kind: 'preview', title, data })
     })
   }
   function apply(token: string) {
     const restoring = panel.value?.kind === 'snapshots'
+    const commonOnly = panel.value?.kind === 'preview' && !!panel.value.data.common
     return perform('apply', async () => {
       try {
         const result = await call('Apply', token)
@@ -213,7 +231,8 @@ export function useWorkspace() {
         if (result.cancelled) notify('已取消授权，系统文件未修改')
         else if (result.warning) notify(result.warning, true)
         else if (restoring) notify('恢复成功，恢复前的系统文件已自动备份')
-        else notify(result.machine.active ? '已应用配置并刷新解析缓存' : '已停用全部规则，原有配置保留')
+        else if (commonOnly) notify(result.machine.active ? '公共规则已更新，其他规则保持不变' : '已移除公共规则，原有内容已还原')
+        else notify(result.machine.active ? '已应用配置并刷新解析缓存' : '已停用全部规则，切换前的原文件已还原')
       } catch (error) {
         if (!alive) return
         open()
@@ -283,9 +302,9 @@ export function useWorkspace() {
   })
 
   return {
-    activeName, apply, busy, close, content, current, dirty, edit, exportFile, fonts,
+    activeName, apply, busy, close, confirmRemoval, content, current, dirty, edit, exportFile, fonts,
     importFile, library, load, loadingError, machine, modalError, notice, open, panel, prefs,
     preview, profiles, refresh, refreshing, remove, reorder, save, saveProfile, select, selected,
-    target, unsavedTarget, version,
+    unsavedTarget, version,
   }
 }

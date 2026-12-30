@@ -26,7 +26,10 @@
           <i v-if="dirty.includes(item.id)" title="未保存" />
           <span v-if="item.id === active" class="active-tag"><span class="dot" />生效中</span>
         </button>
-        <button class="icon-btn edit-profile" :disabled="!!busy" title="名称与颜色" :aria-label="'编辑 ' + item.name" @click="emit('rename',item)"><Pencil /></button>
+        <button class="icon-btn profile-action" :disabled="!!busy" title="名称与颜色" :aria-label="'编辑 ' + item.name" @click="emit('rename', item)"><Pencil /></button>
+        <button class="icon-btn profile-action delete-profile" :disabled="!!busy || item.id === active"
+                :title="item.id === active ? '请先在底部点击「全部停用」，再删除此配置' : '删除配置'"
+                :aria-label="'删除配置 ' + item.name" @click="emit('remove', item)"><Trash2 /></button>
       </div>
       <div v-if="!filtered.length" class="empty-filter">
         <span>{{ query ? '没有匹配的配置' : '还没有环境配置' }}</span>
@@ -45,12 +48,12 @@
 
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import { ChevronRight, FileText, History, Import, Layers, LoaderCircle, Monitor, Pencil, Plus, Search, Settings } from '@lucide/vue'
+import { ChevronRight, FileText, History, Import, Layers, LoaderCircle, Monitor, Pencil, Plus, Search, Settings, Trash2 } from '@lucide/vue'
 import type { Profile } from '../desktop'
 
 const props = defineProps<{ profiles: Profile[], selected: string, active: string, busy: string, dirty: string[], version: string }>()
 const emit = defineEmits<{
-  create: [], select: [id: string], rename: [item: Profile], reorder: [from: string, to: string],
+  create: [], select: [id: string], rename: [item: Profile], remove: [item: Profile], reorder: [from: string, to: string],
   import: [], snapshots: [page: 'current' | 'history'], settings: []
 }>()
 const query = shallowRef('')
@@ -104,9 +107,13 @@ h2 { font-size: 1.04rem; font-weight: 650; letter-spacing: .015em; }
 .common { color: var(--secondary); }
 .profile i { display: block; height: 6px; width: 6px; border-radius: 50%; background: var(--amber); flex: none; }
 .active-tag { gap: .26rem; margin-left: auto; white-space: nowrap; color: var(--good); font-weight: 500; font-size: .7rem; }
-.edit-profile { width: 1.65rem; height: 1.65rem; color: var(--soft); margin-right: .18rem; opacity: 0; }
-.edit-profile svg { width: 14px; }
-.profile:hover .edit-profile, .edit-profile:focus-visible { opacity: 1; }
+.profile-action { width: 1.65rem; height: 1.65rem; color: var(--secondary); }
+.profile-action svg { width: .9rem; height: .9rem; }
+.delete-profile { margin-right: .22rem; }
+.delete-profile:enabled:hover, .delete-profile:focus-visible { color: var(--bad); background: var(--bad-bg); }
+@media (hover: hover) {
+  .profile:not(.selected):not(:hover):not(:focus-within) .profile-action { position: absolute; right: 0; opacity: 0; pointer-events: none; }
+}
 .profile.drop-target { box-shadow: inset 0 2px var(--accent); }
 .separator { height: 1px; margin: .72rem .45rem; background: var(--border); }
 .empty-filter { text-align: center; color: var(--soft); padding: 1.3rem .3rem; font-size: .84rem; display: grid; gap: .5rem; }
@@ -117,6 +124,7 @@ h2 { font-size: 1.04rem; font-weight: 650; letter-spacing: .015em; }
   .sidebar { padding-inline: .5rem; }
   .active-tag { font-size: 0; gap: 0; }
   .select-profile { gap: .5rem; }
+  .profile-action { width: min(1.65rem, 28px); }
   .system-file { padding-inline: .47rem; gap: .32rem; font-size: min(.87rem, 16px); }
 }
 @media (max-height: 640px) {

@@ -78,13 +78,7 @@ func (lib Library) rules(id string) (string, error) {
 		return common, nil
 	}
 	body := strings.TrimRight(hosts.Normalise(p.Content), "\n")
-	if common == "" {
-		return body, nil
-	}
-	if body == "" {
-		return common, nil
-	}
-	return common + "\n\n" + body, nil
+	return hosts.JoinRules(common, body), nil
 }
 
 // 每次保存以同目录临时文件整体替换，配置顺序和内容不会落入两个不同版本。
