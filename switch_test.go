@@ -183,6 +183,14 @@ func TestSaveNeverAppliesAndPreventsActiveDeletion(t *testing.T) {
 	if now.Revision != out.Machine.Revision || !now.Changed {
 		t.Fatal("saved edits affected the system or lacked indicator")
 	}
+	saved.Profiles[1].ID = randomID()
+	if _, err = s.Save(saved); err == nil || !strings.Contains(err.Error(), "先停用") {
+		t.Fatalf("replaced active profile without reducing the count: %v", err)
+	}
+	unchanged, err := s.Open()
+	if err != nil || unchanged.Revision != saved.Revision || unchanged.Profiles[1].ID != id {
+		t.Fatalf("rejected save changed the library: %v", err)
+	}
 	saved.Profiles = saved.Profiles[:1]
 	if _, err = s.Save(saved); err == nil {
 		t.Fatal("deleted active profile")

@@ -110,15 +110,18 @@ func (s *Service) Save(next Library) (Library, error) {
 	if current.Revision != next.Revision {
 		return Library{}, errors.New("本地配置已被其他程序修改，请先导出编辑内容，再重新打开软件")
 	}
-	if len(next.Profiles) < len(current.Profiles) {
+	// 同时新增和移除配置时数量可能不变，必须按编号判断正在使用的环境是否被删除。
+	kept := make(map[string]bool, len(next.Profiles))
+	for _, p := range next.Profiles {
+		kept[p.ID] = true
+	}
+	if slices.ContainsFunc(current.Profiles, func(p Profile) bool { return !kept[p.ID] }) {
 		m := s.machine(current)
 		if m.Problem != "" {
 			return Library{}, errors.New(m.Problem)
 		}
-		if _, wasActive := current.find(m.Active); wasActive {
-			if _, kept := next.find(m.Active); !kept {
-				return Library{}, errors.New("请先停用当前环境，再删除配置")
-			}
+		if _, wasActive := current.find(m.Active); wasActive && !kept[m.Active] {
+			return Library{}, errors.New("请先停用当前环境，再删除配置")
 		}
 	}
 	updated, err := writeProfiles(s.profileFile, next.Profiles)
