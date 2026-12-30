@@ -3,6 +3,7 @@ import { onBeforeUnmount, reactive, watch } from 'vue'
 export interface Preferences {
   font: string
   size: number
+  lineHeight: number
   wrap: boolean
   numbers: boolean
   scale: number
@@ -11,8 +12,14 @@ export interface Preferences {
   hotkey: string
 }
 
+export const editorDefaults = { size: 18, lineHeight: 165 } as const
+
+export function clampFontSize(value: number) {
+  return Number.isFinite(value) ? Math.max(10, Math.min(36, Math.round(value))) : editorDefaults.size
+}
+
 const defaults: Preferences = {
-  font: '', size: 18, wrap: true, numbers: true, scale: 100,
+  font: '', ...editorDefaults, wrap: true, numbers: true, scale: 100,
   theme: 'system', closeToTray: false, hotkey: '',
 }
 
@@ -24,7 +31,8 @@ export function usePreferences(report: (message: string) => void) {
       const field = key as keyof Preferences
       if (typeof saved[field] === typeof value) Object.assign(prefs, { [field]: saved[field] })
     }
-    prefs.size = Math.max(10, Math.min(36, prefs.size))
+    prefs.size = clampFontSize(prefs.size)
+    prefs.lineHeight = Math.max(125, Math.min(200, prefs.lineHeight))
     prefs.scale = Math.max(85, Math.min(135, prefs.scale))
   } catch {
     report('外观设置读取失败，已使用默认值')

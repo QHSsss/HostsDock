@@ -9,7 +9,7 @@
         </select>
         <ChevronDown :size="14" />
       </label>
-      <div class="stepper" title="字号 · 按住 Ctrl 滚动鼠标滚轮">
+      <div class="stepper" title="字号 · 按住 Ctrl 滚动滚轮或按加减号缩放，Ctrl + 0 还原">
         <button class="icon-btn" :disabled="size <= 10" aria-label="缩小字体" @click="setSize(size - 1)"><Minus /></button>
         <input ref="fontInput" :value="size" type="number" min="10" max="36" aria-label="字号" @change="commitSize" @keydown.enter="fontInput?.blur()" />
         <button class="icon-btn" :disabled="size >= 36" aria-label="放大字体" @click="setSize(size + 1)"><Plus /></button>
@@ -37,8 +37,9 @@ import { Compartment, EditorState, RangeSetBuilder } from '@codemirror/state'
 import { Decoration, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, ViewPlugin, type Command, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, redoDepth, toggleLineComment, undo, undoDepth } from '@codemirror/commands'
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search'
+import { clampFontSize } from '../usePreferences'
 
-const props = defineProps<{ fonts: string[], numbers: boolean, locked: boolean }>()
+const props = defineProps<{ fonts: string[], lineHeight: number, numbers: boolean, locked: boolean }>()
 const text = defineModel<string>({ required: true })
 const font = defineModel<string>('font', { required: true })
 const size = defineModel<number>('size', { required: true })
@@ -51,13 +52,14 @@ const canRedo = shallowRef(false)
 const fontStyle = computed(() => ({
   '--editor-font': (font.value ? JSON.stringify(font.value) + ', ' : '') + '"Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
   '--editor-size': size.value + 'px',
+  '--editor-line-height': props.lineHeight / 100,
 }))
 let view: EditorView | undefined
 const layout = new Compartment()
 const access = new Compartment()
 
 function setSize(value: number) {
-  size.value = Math.max(10, Math.min(36, Math.round(value)))
+  size.value = clampFontSize(value)
 }
 function commitSize() {
   if (!fontInput.value) return
@@ -147,7 +149,8 @@ onMounted(() => {
 
 watch([wrap, () => props.numbers], () => view?.dispatch({ effects: layout.reconfigure(presentation()) }))
 watch(() => props.locked, value => view?.dispatch({ effects: access.reconfigure(EditorState.readOnly.of(value)) }))
-watch([size, font], () => view?.requestMeasure(), { flush: 'post' })
+// 字体或行高变化后重新测量可见行，避免行号和光标沿用旧位置。
+watch([size, font, () => props.lineHeight], () => view?.requestMeasure(), { flush: 'post' })
 onBeforeUnmount(() => view?.destroy())
 </script>
 
@@ -172,7 +175,7 @@ onBeforeUnmount(() => view?.destroy())
 .right-tools { margin-left: auto; gap: .22rem; }
 .editor-mount { flex: 1; min-height: 0; overflow: hidden; cursor: text; }
 .editor-mount :deep(.cm-editor) { height: 100%; outline: none; color: var(--text); }
-.editor-mount :deep(.cm-scroller) { font: 450 var(--editor-size)/1.65 var(--editor-font); font-variant-ligatures: none; }
+.editor-mount :deep(.cm-scroller) { font: 450 var(--editor-size)/var(--editor-line-height) var(--editor-font); font-variant-ligatures: none; }
 .editor-mount :deep(.cm-content) { caret-color: var(--accent); padding: .9rem 0 3rem; }
 .editor-mount :deep(.cm-line) { padding: 0 1.2rem; }
 .editor-mount :deep(.cm-gutters) { background: var(--surface); color: var(--soft); border-right: 1px solid var(--border); }

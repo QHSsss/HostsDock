@@ -21,7 +21,8 @@
         <button class="link" :disabled="!!busy || refreshing" @click="refresh">{{ refreshing ? '读取中…' : '重试' }}</button>
       </div>
       <HostEditor :key="current.id" v-model="content" v-model:size="prefs.size" v-model:font="prefs.font" v-model:wrap="prefs.wrap"
-                  :numbers="prefs.numbers" :fonts="fonts" :locked="!!busy" @cursor="(line, column) => cursor = { line, column }" />
+                  :line-height="prefs.lineHeight" :numbers="prefs.numbers" :fonts="fonts" :locked="!!busy"
+                  @cursor="(line, column) => cursor = { line, column }" />
       <div v-if="notice" class="notice" :class="{ error: notice.error }" role="status">
         <CircleAlert v-if="notice.error" :size="18" /><CircleCheck v-else :size="18" />
         <span>{{ notice.text }}</span>

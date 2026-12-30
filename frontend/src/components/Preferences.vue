@@ -15,6 +15,13 @@
         <button class="link" title="恢复默认缩放" @click="prefs.scale = 100">{{ prefs.scale }}%</button>
       </div>
     </div>
+    <div class="row">
+      <label for="line-height">编辑器行高</label>
+      <div class="scale">
+        <input id="line-height" v-model.number="prefs.lineHeight" type="range" min="125" max="200" step="5" :aria-valuetext="prefs.lineHeight + '%'" />
+        <button class="link" title="恢复默认行高" @click="prefs.lineHeight = editorDefaults.lineHeight">{{ prefs.lineHeight }}%</button>
+      </div>
+    </div>
     <label class="row">显示行号<input v-model="prefs.numbers" class="toggle" type="checkbox" /></label>
     <label class="row">关闭窗口时最小化到托盘<input v-model="prefs.closeToTray" class="toggle" type="checkbox" /></label>
     <div class="row">
@@ -46,7 +53,7 @@
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { Laptop, LoaderCircle, Moon, Sun, X } from '@lucide/vue'
 import { call } from '../desktop'
-import type { Preferences } from '../usePreferences'
+import { editorDefaults, type Preferences } from '../usePreferences'
 
 const prefs = defineModel<Preferences>({ required: true })
 const emit = defineEmits<{ busy: [state: boolean] }>()

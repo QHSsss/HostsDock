@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, reactive, shallowRef } from 'vue'
 import { bringToFront, call, desktopEvents, type Backup, type Library, type Machine, type Preview, type Profile } from './desktop'
-import { usePreferences } from './usePreferences'
+import { clampFontSize, editorDefaults, usePreferences } from './usePreferences'
 
 type Panel =
   | { kind: 'form', title: string, seed: Profile }
@@ -250,6 +250,12 @@ export function useWorkspace() {
   function keyboard(e: KeyboardEvent) {
     if (!e.ctrlKey || e.altKey || e.isComposing || panel.value || !current.value) return
     const key = e.key.toLowerCase()
+    // 主键盘上的加号通常需要按住 Shift，兼容直接按等号和小键盘加号。
+    if (key === '+' || key === '=' || key === '-' || key === '0') {
+      e.preventDefault()
+      prefs.size = key === '0' ? editorDefaults.size : clampFontSize(prefs.size + (key === '-' ? -1 : 1))
+      return
+    }
     if (key === 's' || key === 'n') {
       e.preventDefault()
       if (busy.value || e.repeat) return
