@@ -1,0 +1,102 @@
+name: 构建与发布
+
+on:
+  push:
+    branches: [dev, main]
+    tags: ['v*']
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hostsdock-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: 前端检查、文件测试与单文件打包
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 校验版本与提交来源
+        shell: pwsh
+        run: |
+          $version = 'v0.0.0'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME
+            if ($version -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') {
+              throw '标签格式应为 v1.2.3 或 v1.2.3-beta.1'
+            }
+            # 标签可以直接指向任意提交，正式包必须来自已合入主分支的代码。
+            if ($version -notlike '*-beta.*') {
+              git merge-base --is-ancestor HEAD refs/remotes/origin/main
+              if ($LASTEXITCODE -ne 0) { throw '正式版标签的提交尚未合入 main' }
+            }
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: go.sum
+      - name: 安装锁定的前端依赖
+        run: npm ci --prefix frontend --ignore-scripts --no-fund --no-audit
+      - name: 测试并生成可执行文件
+        shell: pwsh
+        run: ./build.ps1 -Version $env:VERSION
+      - name: 校验程序内嵌的页面与图标
+        shell: pwsh
+        run: |
+          & "./bin/HostsDock-$env:VERSION-win-x64.exe" --check | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw '程序资源自检失败' }
+      - name: 保存版本文件
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: HostsDock-win-x64
+          path: |
+            bin/*.exe
+            bin/*.sha256
+          if-no-files-found: error
+          retention-days: 5
+
+  release:
+    name: 发布版本
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: HostsDock-win-x64
+          path: release
+      - name: 复核校验值并上传到发布页
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="HostsDock-$GITHUB_REF_NAME-win-x64.exe"
+          sha256sum --check "$name.sha256"
+          options=()
+          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then
+            options+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" "$name" "$name.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "HostsDock $GITHUB_REF_NAME" --notes "下载 $name 即可使用。系统需配备 WebView2 运行环境。首次应用配置前请停用其他 hosts 切换工具。" \
+            "${options[@]}"

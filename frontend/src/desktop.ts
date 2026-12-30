@@ -1,0 +1,68 @@
+import { Call, Events, Window } from '@wailsio/runtime'
+
+export const colors = { blue: '蓝色', jade: '青绿', violet: '紫色', orange: '橙色', rose: '玫红', slate: '灰色' }
+export type Color = keyof typeof colors
+
+export interface Profile {
+  id: string
+  name: string
+  color: Color
+  content: string
+}
+export interface Library {
+  profiles: Profile[]
+  revision: string
+}
+export interface Machine {
+  active: string
+  revision: string
+  changed: boolean
+  problem: string
+}
+export interface Preview {
+  token: string
+  before: string
+  after: string
+  target: string
+}
+export interface Backup {
+  file: string
+  date: string
+  size: number
+}
+interface Outcome {
+  machine: Machine
+  warning: string
+  cancelled: boolean
+}
+
+interface Service {
+  Ready(): string
+  Open(): Library
+  Inspect(): Machine
+  Fonts(): string[]
+  Save(library: Library): Library
+  Import(system: boolean): Pick<Profile, 'name'|'content'>
+  Export(profile: Profile): boolean
+  Preview(id: string, backup: string, revision: string, libraryRevision: string): Preview
+  Apply(token: string): Outcome
+  Backups(): Backup[]
+  SetAutostart(enabled: boolean): void
+  Autostart(): boolean
+  RegisterHotkey(key: string): void
+  Close(toTray: boolean): void
+}
+
+export function call<K extends keyof Service>(method: K, ...args: Parameters<Service[K]>): Promise<ReturnType<Service[K]>> {
+  return Call.ByName('main.Service.' + method, ...args)
+}
+
+export function desktopEvents(switchTo: (id: string) => void, close: (exit: boolean) => void) {
+  const offSwitch = Events.On('tray-switch', e => switchTo(e.data))
+  const offClose = Events.On('request-close', e => close(e.data))
+  return () => { offSwitch(); offClose() }
+}
+
+export function bringToFront() {
+  return Window.Show().then(() => Window.Focus())
+}

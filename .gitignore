@@ -1,0 +1,11 @@
+/frontend/node_modules/
+/frontend/dist/
+/frontend/*.tsbuildinfo
+/bin/
+/*.syso
+/*.exe
+*.log
+.env*
+.DS_Store
+.vscode/
+.idea/
