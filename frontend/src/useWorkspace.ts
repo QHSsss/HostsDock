@@ -1,11 +1,12 @@
 import { computed, onBeforeUnmount, onMounted, reactive, shallowRef } from 'vue'
-import { bringToFront, call, desktopEvents, type Backup, type Library, type Machine, type Preview, type Profile } from './desktop'
+import { bringToFront, call, desktopEvents, type Library, type Machine, type Preview, type Profile } from './desktop'
 import { clampFontSize, editorDefaults, usePreferences } from './usePreferences'
 
 type Panel =
   | { kind: 'form', title: string, seed: Profile }
-  | { kind: 'preview', title: string, data: Preview, restoring: boolean }
-  | { kind: 'settings' | 'import' | 'history' | 'remove' | 'exit', title: string }
+  | { kind: 'preview', title: string, data: Preview }
+  | { kind: 'snapshots', title: string, page: 'current' | 'history' }
+  | { kind: 'settings' | 'remove' | 'exit', title: string }
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -17,7 +18,6 @@ export function useWorkspace() {
   const version = shallowRef('')
   const selected = shallowRef('')
   const fonts = shallowRef<string[]>([])
-  const backups = shallowRef<Backup[]>([])
   const panel = shallowRef<Panel>()
   const busy = shallowRef('')
   const loadingError = shallowRef('')
@@ -55,8 +55,10 @@ export function useWorkspace() {
   const unsavedTarget = computed(() => dirty.value.includes(target.value) || dirty.value.includes('common'))
 
   function open(next?: Panel) {
+    const leavingSnapshots = panel.value?.kind === 'snapshots' && !next
     modalError.value = ''
     panel.value = next
+    if (leavingSnapshots && !busy.value) void refresh()
   }
 
   // 共享写操作互斥；刷新状态的旧请求也不能盖掉刚写入的新结果。
@@ -130,7 +132,10 @@ export function useWorkspace() {
       const saved = result.profiles.find(p => p.id === id)
       if (!saved || saved.content === drafts[id]) delete drafts[id]
     }
-    if (machine.value.active) machine.value = await call('Inspect')
+    if (machine.value.active) {
+      const status = await call('Inspect')
+      if (alive) machine.value = status
+    }
   }
 
   function saveProfile(item: Profile) {
@@ -173,9 +178,9 @@ export function useWorkspace() {
       if (alive) notify('已保存到本地，系统配置保持不变')
     })
   }
-  function importFile(system: boolean) {
-    return perform(system ? 'system' : 'file', async () => {
-      const data = await call('Import', system)
+  function importFile() {
+    return perform('file', async () => {
+      const data = await call('Import')
       if (alive && data.name) edit('import', undefined, data)
     })
   }
@@ -186,28 +191,19 @@ export function useWorkspace() {
       if (await call('Export', item) && alive) notify('配置已导出')
     })
   }
-  function history() {
-    if (busy.value) return
-    open({ kind: 'history', title: '备份与恢复' })
-    backups.value = []
-    return perform('history', async () => {
-      const items = await call('Backups')
-      if (alive) backups.value = items
-    })
-  }
-
-  function preview(id: string, backup = '') {
-    return perform(backup ? 'restore' : id ? 'preview' : 'disable', async () => {
-      if (id && !backup && unsavedTarget.value) {
+  function preview(id: string) {
+    return perform(id ? 'preview' : 'disable', async () => {
+      if (id && unsavedTarget.value) {
         // 仅保存此次参与合并的草稿，其他环境中的未保存内容原样保留。
         await persist(profiles.value.map(p => (p.id === id || p.id === 'common') && p.id in drafts ? { ...p, content: drafts[p.id] } : p))
         if (!alive) return
       }
-      const data = await call('Preview', id, backup, machine.value.revision, library.value.revision)
-      if (alive) open({ kind: 'preview', title: backup ? '确认恢复' : id ? '应用配置' : '停用全部规则', data, restoring: !!backup })
+      const data = await call('Preview', id, null, machine.value.revision, library.value.revision)
+      if (alive) open({ kind: 'preview', title: id ? '应用配置' : '停用全部规则', data })
     })
   }
   function apply(token: string) {
+    const restoring = panel.value?.kind === 'snapshots'
     return perform('apply', async () => {
       try {
         const result = await call('Apply', token)
@@ -216,11 +212,15 @@ export function useWorkspace() {
         open()
         if (result.cancelled) notify('已取消授权，系统文件未修改')
         else if (result.warning) notify(result.warning, true)
+        else if (restoring) notify('恢复成功，恢复前的系统文件已自动备份')
         else notify(result.machine.active ? '已应用配置并刷新解析缓存' : '已停用全部规则，原有配置保留')
       } catch (error) {
         if (!alive) return
         open()
-        try { machine.value = await call('Inspect') } catch { /* 保留切换失败的具体原因 */ }
+        try {
+          const status = await call('Inspect')
+          if (alive) machine.value = status
+        } catch { /* 保留切换失败的具体原因 */ }
         throw error
       }
     })
@@ -228,7 +228,10 @@ export function useWorkspace() {
 
   function requestClose(exit: boolean) {
     if (busy.value) return
-    if (!exit && prefs.closeToTray) { void call('Close', true); return }
+    if (!exit && prefs.closeMode === 'tray') {
+      void call('Close', true).catch(error => { if (alive) notify(message(error), true) })
+      return
+    }
     if (dirty.value.length) {
       void bringToFront()
       open({ kind: 'exit', title: '有未保存的修改' })
@@ -280,8 +283,8 @@ export function useWorkspace() {
   })
 
   return {
-    activeName, apply, backups, busy, close, content, current, dirty, edit, exportFile, fonts,
-    history, importFile, load, loadingError, machine, modalError, notice, open, panel, prefs,
+    activeName, apply, busy, close, content, current, dirty, edit, exportFile, fonts,
+    importFile, library, load, loadingError, machine, modalError, notice, open, panel, prefs,
     preview, profiles, refresh, refreshing, remove, reorder, save, saveProfile, select, selected,
     target, unsavedTarget, version,
   }

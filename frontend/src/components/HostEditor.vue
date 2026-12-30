@@ -1,6 +1,6 @@
 <template>
-  <div class="editor-area">
-    <div class="toolbar" role="toolbar" aria-label="编辑选项">
+  <div class="editor-area" :class="{ viewer: readOnly }">
+    <div v-if="!readOnly" class="toolbar" role="toolbar" aria-label="编辑选项">
       <label class="font-box" title="编辑器字体">
         <Type :size="16" />
         <select v-model="font" aria-label="选择字体">
@@ -39,7 +39,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, redo, redoDepth, 
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search'
 import { clampFontSize } from '../usePreferences'
 
-const props = defineProps<{ fonts: string[], lineHeight: number, numbers: boolean, locked: boolean }>()
+const props = defineProps<{ fonts: string[], lineHeight: number, numbers: boolean, locked: boolean, readOnly?: boolean }>()
 const text = defineModel<string>({ required: true })
 const font = defineModel<string>('font', { required: true })
 const size = defineModel<number>('size', { required: true })
@@ -67,7 +67,7 @@ function commitSize() {
   fontInput.value.value = String(size.value)
 }
 function zoom(event: WheelEvent) {
-  if (!event.ctrlKey || !event.deltaY) return
+  if (!event.ctrlKey || !event.deltaY || props.readOnly) return
   event.preventDefault()
   setSize(size.value - Math.sign(event.deltaY))
 }
@@ -79,6 +79,7 @@ function command(run: Command) {
 function searchText() {
   if (view) openSearchPanel(view)
 }
+defineExpose({ searchText })
 
 const ip = Decoration.mark({ class: 'host-address' })
 const comment = Decoration.mark({ class: 'host-comment' })
@@ -127,9 +128,10 @@ onMounted(() => {
     parent: mount.value!,
     doc: text.value,
     extensions: [
-      layout.of(presentation()), access.of(EditorState.readOnly.of(props.locked)),
-      history(), highlightActiveLine(), highlightActiveLineGutter(), highlights,
-      EditorView.contentAttributes.of({ 'aria-label': '域名配置编辑器', spellcheck: 'false' }),
+      layout.of(presentation()), access.of(EditorState.readOnly.of(props.readOnly || props.locked)),
+      props.readOnly ? EditorView.editable.of(false) : history(),
+      highlightActiveLine(), highlightActiveLineGutter(), highlights,
+      EditorView.contentAttributes.of({ 'aria-label': props.readOnly ? '只读文件预览' : '域名配置编辑器', spellcheck: 'false', tabindex: '0' }),
       EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }]),
       EditorState.phrases.of({
         Find: '查找', Replace: '替换为', next: '下一个', previous: '上一个',
@@ -137,18 +139,19 @@ onMounted(() => {
         replace: '替换', 'replace all': '全部替换', close: '关闭', 'Go to line': '跳转到行', go: '前往',
       }),
       search({ top: true }),
-      keymap.of([{ key: 'Mod-h', run: openSearchPanel }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+      keymap.of(props.readOnly ? searchKeymap : [{ key: 'Mod-h', run: openSearchPanel }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
       EditorView.updateListener.of(update => {
+        if (props.readOnly) return
         if (update.docChanged) text.value = update.state.doc.toString()
         if (update.docChanged || update.selectionSet) updateStatus(update.state)
       }),
     ],
   })
-  updateStatus(view.state)
+  if (!props.readOnly) updateStatus(view.state)
 })
 
 watch([wrap, () => props.numbers], () => view?.dispatch({ effects: layout.reconfigure(presentation()) }))
-watch(() => props.locked, value => view?.dispatch({ effects: access.reconfigure(EditorState.readOnly.of(value)) }))
+watch(() => props.locked, value => view?.dispatch({ effects: access.reconfigure(EditorState.readOnly.of(props.readOnly || value)) }))
 // 字体或行高变化后重新测量可见行，避免行号和光标沿用旧位置。
 watch([size, font, () => props.lineHeight], () => view?.requestMeasure(), { flush: 'post' })
 onBeforeUnmount(() => view?.destroy())
@@ -177,6 +180,7 @@ onBeforeUnmount(() => view?.destroy())
 .editor-mount :deep(.cm-editor) { height: 100%; outline: none; color: var(--text); }
 .editor-mount :deep(.cm-scroller) { font: 450 var(--editor-size)/var(--editor-line-height) var(--editor-font); font-variant-ligatures: none; }
 .editor-mount :deep(.cm-content) { caret-color: var(--accent); padding: .9rem 0 3rem; }
+.viewer .editor-mount :deep(.cm-content) { user-select: text; caret-color: transparent; outline: none; }
 .editor-mount :deep(.cm-line) { padding: 0 1.2rem; }
 .editor-mount :deep(.cm-gutters) { background: var(--surface); color: var(--soft); border-right: 1px solid var(--border); }
 .editor-mount :deep(.cm-lineNumbers .cm-gutterElement) { min-width: 3.5em; padding: 0 .8em; font-size: .84em; display: grid; align-content: center; }

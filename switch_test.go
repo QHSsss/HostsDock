@@ -59,9 +59,20 @@ func TestPreviewSwitchBackupRestore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := s.Preview(id, archive, m.Revision, lib.Revision)
+		var restore *RestoreRequest
+		if archive != "" {
+			snapshot, err := s.ReadSnapshot(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restore = &RestoreRequest{File: archive, Revision: snapshot.Revision, Scope: "managed"}
+		}
+		p, err := s.Preview(id, restore, m.Revision, lib.Revision)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if restore != nil && (!strings.Contains(p.After, "# later") || !strings.Contains(p.After, first.ID) || !strings.Contains(p.Before, second.ID)) {
+			t.Fatalf("managed preview does not show final file: %+v", p)
 		}
 		if now, _ := s.Inspect(); now != m {
 			t.Fatal("preview wrote to disk")
@@ -122,10 +133,10 @@ func TestUnexpectedChangesAndBadBackups(t *testing.T) {
 	s, lib := testService(t)
 	state, _ := s.Inspect()
 	id := lib.Profiles[1].ID
-	if _, err := s.Preview("", "../profiles.json", state.Revision, lib.Revision); err == nil {
+	if _, err := s.Preview("", &RestoreRequest{File: "../profiles.json", Scope: "full"}, state.Revision, lib.Revision); err == nil {
 		t.Fatal("path traversal")
 	}
-	p, err := s.Preview(id, "", state.Revision, lib.Revision)
+	p, err := s.Preview(id, nil, state.Revision, lib.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +146,7 @@ func TestUnexpectedChangesAndBadBackups(t *testing.T) {
 	if _, err = s.Apply(p.Token); !errors.Is(err, hosts.ErrChanged) {
 		t.Fatalf("stale preview: %v", err)
 	}
-	if _, err = s.Preview(id, "", state.Revision, lib.Revision); !errors.Is(err, hosts.ErrChanged) {
+	if _, err = s.Preview(id, nil, state.Revision, lib.Revision); !errors.Is(err, hosts.ErrChanged) {
 		t.Fatal("stale revision")
 	}
 	lib.Profiles[1].Name = "Changed"
@@ -156,7 +167,7 @@ func TestPreviewUsesEditorLineNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, _ := s.Inspect()
-	_, err = s.Preview(lib.Profiles[1].ID, "", state.Revision, lib.Revision)
+	_, err = s.Preview(lib.Profiles[1].ID, nil, state.Revision, lib.Revision)
 	if err == nil || !strings.Contains(err.Error(), "公共规则第 2 行和当前环境第 3 行") {
 		t.Fatalf("wrong source lines: %v", err)
 	}
@@ -166,7 +177,7 @@ func TestSaveNeverAppliesAndPreventsActiveDeletion(t *testing.T) {
 	s, lib := testService(t)
 	state, _ := s.Inspect()
 	id := lib.Profiles[1].ID
-	p, err := s.Preview(id, "", state.Revision, lib.Revision)
+	p, err := s.Preview(id, nil, state.Revision, lib.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +211,7 @@ func TestSaveNeverAppliesAndPreventsActiveDeletion(t *testing.T) {
 func TestCancelledConsentAndBusy(t *testing.T) {
 	s, lib := testService(t)
 	state, _ := s.Inspect()
-	p, err := s.Preview(lib.Profiles[1].ID, "", state.Revision, lib.Revision)
+	p, err := s.Preview(lib.Profiles[1].ID, nil, state.Revision, lib.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}

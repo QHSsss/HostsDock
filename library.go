@@ -146,21 +146,58 @@ func loadLibrary(path string) (Library, error) {
 	return Library{profiles, hosts.Digest(data)}, nil
 }
 
-func importText(data []byte) (string, error) {
-	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-	if !utf8.Valid(data) {
-		// 旧版中文编辑器常用 GBK；无法无损解码时禁止把乱码写回配置。
-		converted, err := simplifiedchinese.GBK.NewDecoder().Bytes(data)
-		if err != nil || bytes.Contains(converted, []byte("\ufffd")) {
-			return "", errors.New("无法识别文本编码，请另存为 UTF-8 后导入")
-		}
-		data = converted
+func displayText(data []byte) (string, string, error) {
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", "", errors.New("文件含有空字符，请使用 UTF-8 或 GBK 纯文本")
 	}
-	if bytes.IndexByte(data, 0) >= 0 || len(data) > hosts.MaxRules {
+	encoding := "UTF-8"
+	if rest, ok := bytes.CutPrefix(data, []byte("\xef\xbb\xbf")); ok {
+		data = rest
+		encoding += " BOM"
+	}
+	if !utf8.Valid(data) {
+		// 原文件可能是 GBK，软件追加的中文规则为 UTF-8。只转换无法按 UTF-8 读取的行。
+		encoding = "GBK"
+		decoder := simplifiedchinese.GBK.NewDecoder()
+		var decoded bytes.Buffer
+		for line := range bytes.SplitAfterSeq(data, []byte("\n")) {
+			if !utf8.Valid(line) {
+				converted, err := decoder.Bytes(line)
+				if err != nil || bytes.Contains(converted, []byte("\ufffd")) {
+					return "", "", errors.New("无法识别文本编码，请另存为 UTF-8 后导入")
+				}
+				line = converted
+			} else if utf8.RuneCount(line) != len(line) {
+				encoding = "GBK / UTF-8"
+			}
+			decoded.Write(line)
+		}
+		data = decoded.Bytes()
+	}
+	crlf := bytes.Count(data, []byte("\r\n"))
+	switch {
+	case crlf > 0 && crlf == bytes.Count(data, []byte("\n")):
+		encoding += " · CRLF"
+	case crlf > 0:
+		encoding += " · 混合换行"
+	case bytes.IndexByte(data, '\n') >= 0:
+		encoding += " · LF"
+	case bytes.IndexByte(data, '\r') >= 0:
+		encoding += " · CR"
+	}
+	return hosts.Normalise(string(data)), encoding, nil
+}
+
+func importText(data []byte) (string, error) {
+	content, _, err := displayText(data)
+	if err != nil {
+		return "", err
+	}
+	if len(content) > hosts.MaxRules {
 		return "", errors.New("请选择 1 MB 以内的纯文本配置")
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
+	if strings.TrimSpace(content) == "" {
 		return "", errors.New("没有可导入的内容")
 	}
-	return hosts.Normalise(string(data)), nil
+	return content, nil
 }

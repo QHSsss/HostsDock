@@ -23,7 +23,14 @@
       </div>
     </div>
     <label class="row">显示行号<input v-model="prefs.numbers" class="toggle" type="checkbox" /></label>
-    <label class="row">关闭窗口时最小化到托盘<input v-model="prefs.closeToTray" class="toggle" type="checkbox" /></label>
+    <div class="row">
+      <span>关闭窗口时</span>
+      <div class="segmented">
+        <button :aria-pressed="prefs.closeMode === 'tray'" @click="prefs.closeMode = 'tray'">收起到托盘</button>
+        <button :aria-pressed="prefs.closeMode === 'exit'" @click="prefs.closeMode = 'exit'">退出程序</button>
+      </div>
+    </div>
+    <p v-if="prefs.closeMode === 'tray'" class="hint">点右上角关闭后仍在后台运行。单击托盘图标可打开窗口，右键选择“退出”可彻底关闭。</p>
     <div class="row">
       <label for="autostart">开机启动并收起到托盘</label>
       <LoaderCircle v-if="pending === 'auto' || pending === 'load'" class="spin" :size="18" />

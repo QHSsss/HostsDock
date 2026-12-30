@@ -17,7 +17,9 @@ import (
 )
 
 const pipePrefix = `\\.\pipe\HostsDock-`
-const maxPacket = hosts.MaxRules*6 + 1024
+
+// 整份备份以 Base64 通过本地管道传输，普通配置的 JSON 转义最多扩大六倍。
+const maxPacket = max((hosts.MaxFile+2)/3*4, hosts.MaxRules*6) + 1024
 
 func randomID() string {
 	var key [12]byte

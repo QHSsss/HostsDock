@@ -24,11 +24,27 @@ export interface Preview {
   before: string
   after: string
   target: string
+  beforeFormat?: string
+  afterFormat?: string
 }
 export interface Backup {
   file: string
   date: string
   size: number
+  manual: boolean
+  label: string
+}
+export interface Snapshot {
+  content: string
+  revision: string
+  format: string
+  path: string
+  size: number
+}
+export interface RestoreRequest {
+  file: string
+  revision: string
+  scope: 'full' | 'managed'
 }
 interface Outcome {
   machine: Machine
@@ -42,11 +58,14 @@ interface Service {
   Inspect(): Machine
   Fonts(): string[]
   Save(library: Library): Library
-  Import(system: boolean): Pick<Profile, 'name'|'content'>
+  Import(): Pick<Profile, 'name'|'content'>
   Export(profile: Profile): boolean
-  Preview(id: string, backup: string, revision: string, libraryRevision: string): Preview
+  Preview(id: string, restore: RestoreRequest | null, revision: string, libraryRevision: string): Preview
   Apply(token: string): Outcome
   Backups(): Backup[]
+  BackupCurrent(label: string): string
+  ReadSnapshot(file: string): Snapshot
+  SnapshotProfile(file: string, revision: string): Pick<Profile, 'name'|'content'>
   SetAutostart(enabled: boolean): void
   Autostart(): boolean
   RegisterHotkey(key: string): void

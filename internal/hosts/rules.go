@@ -37,6 +37,8 @@ type Change struct {
 	Revision string `json:"revision"`
 	Target   string `json:"target"`
 	Content  string `json:"content"`
+	// 只有整份恢复携带原始字节。nil 表示普通切换，空切片表示明确恢复为空文件。
+	Full []byte `json:"full"`
 	// 只在预览时用来定位两份源配置中的行号，不参与授权进程的写入。
 	EnvironmentLine int `json:"-"`
 }
@@ -124,6 +126,16 @@ func Parse(data []byte) (Document, error) {
 func (doc Document) Render(change Change) ([]byte, error) {
 	if change.Revision != doc.Revision {
 		return nil, ErrChanged
+	}
+	if change.Full != nil {
+		if change.Target != "" || change.Content != "" {
+			return nil, errors.New("整份恢复不能同时指定环境或新规则")
+		}
+		// 授权进程也要按系统文件的限制校验备份，原有编码与行尾保持不变。
+		if _, err := Parse(change.Full); err != nil {
+			return nil, err
+		}
+		return change.Full, nil
 	}
 	if change.Target == "" && change.Content == "" {
 		return doc.Base, nil

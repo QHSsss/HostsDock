@@ -1,5 +1,5 @@
 <template>
-  <dialog ref="dialog" :class="{ wide }" :aria-label="title" @cancel.prevent="cancel">
+  <dialog ref="dialog" :class="{ wide, archive }" :aria-label="title" @cancel.prevent="cancel">
     <header>
       <h2>{{ title }}</h2>
       <button class="icon-btn" aria-label="关闭" :disabled="locked" @click="cancel"><X /></button>
@@ -15,7 +15,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, useTemplateRef } from 'vue'
 import { X } from '@lucide/vue'
-const props = defineProps<{ title: string, wide?: boolean, locked?: boolean, error?: string }>()
+const props = defineProps<{ title: string, wide?: boolean, archive?: boolean, locked?: boolean, error?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = useTemplateRef('dialog')
 function cancel() {
@@ -29,6 +29,9 @@ onBeforeUnmount(() => dialog.value?.close())
 dialog { padding: 0; border: 1px solid var(--border); box-shadow: 0 22px 70px #101a3630; width: min(28rem, 90vw); max-height: 90vh; background: var(--surface); color: var(--text); border-radius: .91rem; margin: auto; }
 dialog[open] { display: flex; flex-direction: column; }
 dialog.wide { width: min(46rem, 90vw); }
+dialog.archive { width: min(72rem, 95vw); max-height: calc(100vh - 28px); }
+dialog.archive header { padding: .7rem 1.1rem; }
+dialog.archive .modal-body { padding: 0; border-top: 1px solid var(--border); }
 dialog::backdrop { background: #0e1c3c53; }
 header, footer { display: flex; align-items: center; gap: .6rem; flex-shrink: 0; }
 header { padding: 1.18rem 1.36rem .7rem; justify-content: space-between; }

@@ -4,6 +4,9 @@
       <h2>环境配置</h2>
       <button class="icon-btn add" title="新增配置  Ctrl + N" aria-label="新增配置" :disabled="!!busy" @click="emit('create')"><Plus /></button>
     </div>
+    <button class="system-file" :disabled="!!busy" title="查看完整系统文件，或另存为环境配置" @click="emit('snapshots', 'current')">
+      <FileText :size="17" />读取当前 hosts<ChevronRight :size="15" />
+    </button>
     <label class="filter">
       <Search :size="16" />
       <input v-model.trim="query" type="search" placeholder="搜索配置或域名" aria-label="搜索配置或域名" />
@@ -31,8 +34,10 @@
       </div>
     </nav>
     <div class="sidebar-footer">
-      <button :disabled="!!busy" @click="emit('import')"><Import :size="18" />导入配置</button>
-      <button :disabled="!!busy" @click="emit('history')"><History :size="18" />备份与恢复</button>
+      <button :disabled="!!busy" @click="emit('import')">
+        <LoaderCircle v-if="busy === 'file'" :size="18" class="spin" /><Import v-else :size="18" />从文件导入
+      </button>
+      <button :disabled="!!busy" @click="emit('snapshots', 'history')"><History :size="18" />备份与恢复</button>
       <button :disabled="!!busy" @click="emit('settings')"><Settings :size="18" />设置<span class="version">{{ version }}</span></button>
     </div>
   </aside>
@@ -40,13 +45,13 @@
 
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import { History, Import, Layers, Monitor, Pencil, Plus, Search, Settings } from '@lucide/vue'
+import { ChevronRight, FileText, History, Import, Layers, LoaderCircle, Monitor, Pencil, Plus, Search, Settings } from '@lucide/vue'
 import type { Profile } from '../desktop'
 
 const props = defineProps<{ profiles: Profile[], selected: string, active: string, busy: string, dirty: string[], version: string }>()
 const emit = defineEmits<{
   create: [], select: [id: string], rename: [item: Profile], reorder: [from: string, to: string],
-  import: [], history: [], settings: []
+  import: [], snapshots: [page: 'current' | 'history'], settings: []
 }>()
 const query = shallowRef('')
 const dragged = shallowRef('')
@@ -83,6 +88,9 @@ function endDrag() {
 .sidebar-title { justify-content: space-between; padding-left: .6rem; }
 h2 { font-size: 1.04rem; font-weight: 650; letter-spacing: .015em; }
 .add { background: var(--surface); border: 1px solid var(--control); color: var(--accent); }
+.system-file { display: flex; align-items: center; gap: .54rem; margin: 0 .18rem; padding: .68rem .64rem; border: 1px solid var(--control); border-radius: .56rem; background: var(--surface); color: var(--accent); font-size: .87rem; font-weight: 600; white-space: nowrap; }
+.system-file:hover { background: var(--tint); border-color: var(--accent); }
+.system-file svg:last-child { margin-left: auto; }
 .filter { background: var(--surface); min-height: 2.34rem; margin: 0 .22rem; border-radius: .55rem; border: 1px solid var(--control); padding: 0 .64rem; gap: .45rem; color: var(--soft); }
 .filter:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint); }
 .filter input { width: 100%; min-width: 0; background: transparent; border: none; outline: none; font-size: .83rem; color: var(--text); }
@@ -109,5 +117,10 @@ h2 { font-size: 1.04rem; font-weight: 650; letter-spacing: .015em; }
   .sidebar { padding-inline: .5rem; }
   .active-tag { font-size: 0; gap: 0; }
   .select-profile { gap: .5rem; }
+  .system-file { padding-inline: .47rem; gap: .32rem; font-size: min(.87rem, 16px); }
+}
+@media (max-height: 640px) {
+  .sidebar { gap: .55rem; padding-block: .6rem; }
+  .sidebar-footer button { padding-block: .48rem; }
 }
 </style>

@@ -4,14 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/QHSsss/HostsDock/internal/hosts"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -25,10 +21,12 @@ type Machine struct {
 }
 
 type Preview struct {
-	Token  string `json:"token"`
-	Before string `json:"before"`
-	After  string `json:"after"`
-	Target string `json:"target"`
+	Token        string `json:"token"`
+	Before       string `json:"before"`
+	After        string `json:"after"`
+	Target       string `json:"target"`
+	BeforeFormat string `json:"beforeFormat,omitempty"`
+	AfterFormat  string `json:"afterFormat,omitempty"`
 }
 
 type Outcome struct {
@@ -37,32 +35,31 @@ type Outcome struct {
 	Warning   string  `json:"warning"`
 }
 
-type Backup struct {
-	File string `json:"file"`
-	Date string `json:"date"`
-	Size int64  `json:"size"`
+type pendingChange struct {
+	token           string
+	change          hosts.Change
+	libraryRevision string
+	expectedSystem  string
+	restore         *RestoreRequest
 }
 
 type Service struct {
-	mu             sync.Mutex
-	write          sync.Mutex
-	baseDir        string
-	profileFile    string
-	systemFile     string
-	pending        Preview
-	change         hosts.Change
-	plannedLibrary string
-	expectedSystem string
-	commit         func(hosts.Change) (string, error)
-	app            *application.App
-	window         *application.WebviewWindow
-	tray           *application.SystemTray
-	trayMenu       *application.Menu
-	traySignature  string
-	trayMu         sync.Mutex
-	ready          atomic.Bool
-	quitting       atomic.Bool
-	hotkey         string
+	mu            sync.Mutex
+	write         sync.Mutex
+	baseDir       string
+	profileFile   string
+	systemFile    string
+	pending       *pendingChange
+	commit        func(hosts.Change) (string, error)
+	app           *application.App
+	window        *application.WebviewWindow
+	tray          *application.SystemTray
+	trayMenu      *application.Menu
+	traySignature string
+	trayMu        sync.Mutex
+	ready         atomic.Bool
+	quitting      atomic.Bool
+	hotkey        string
 }
 
 func (s *Service) machine(lib Library) Machine {
@@ -128,37 +125,15 @@ func (s *Service) Save(next Library) (Library, error) {
 	if err != nil {
 		return Library{}, err
 	}
-	s.pending = Preview{}
+	s.pending = nil
 	s.updateTray(updated, s.machine(updated))
 	return updated, nil
 }
 
-var backupName = regexp.MustCompile(`^\d{8}-\d{6}-[a-f0-9]{24}\.bak$`)
-
-func (s *Service) Backups() ([]Backup, error) {
-	entries, err := os.ReadDir(filepath.Join(s.baseDir, "backups"))
-	if err != nil {
-		return nil, err
-	}
-	result := []Backup{}
-	for _, e := range entries {
-		if !e.Type().IsRegular() || !backupName.MatchString(e.Name()) {
-			continue
-		}
-		item, err := e.Info()
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, Backup{e.Name(), item.ModTime().Format("2006-01-02 15:04:05"), item.Size()})
-	}
-	slices.Reverse(result)
-	return result, nil
-}
-
-func (s *Service) Preview(id, backup, revision, libraryRevision string) (Preview, error) {
+func (s *Service) Preview(id string, restore *RestoreRequest, revision, libraryRevision string) (Preview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pending = Preview{}
+	s.pending = nil
 	lib, err := loadLibrary(s.profileFile)
 	if err != nil {
 		return Preview{}, err
@@ -178,20 +153,24 @@ func (s *Service) Preview(id, backup, revision, libraryRevision string) (Preview
 		return Preview{}, hosts.ErrChanged
 	}
 	change := hosts.Change{Revision: revision, Target: id}
-	if backup != "" {
-		// 只恢复快照中的托管区，防止回退其他工具在备份之后所做的改动。
-		if !backupName.MatchString(backup) {
-			return Preview{}, errors.New("备份编号无效")
+	if restore != nil {
+		if id != "" {
+			return Preview{}, errors.New("恢复备份时不能同时切换环境")
 		}
-		data, err := hosts.Read(filepath.Join(s.baseDir, "backups", backup), hosts.MaxFile)
+		data, err := s.backupForRestore(*restore)
 		if err != nil {
 			return Preview{}, err
 		}
-		archived, err := hosts.Parse(data)
-		if err != nil {
-			return Preview{}, err
+		if restore.Scope == "full" {
+			// 整份恢复只接受本地已选备份，前端不能直接提交文件内容。
+			change.Full = data
+		} else {
+			archived, err := hosts.Parse(data)
+			if err != nil {
+				return Preview{}, err
+			}
+			change.Target, change.Content = archived.Active, archived.Content
 		}
-		change.Target, change.Content = archived.Active, archived.Content
 	} else {
 		change.Content, err = lib.rules(id)
 		if err != nil {
@@ -209,12 +188,28 @@ func (s *Service) Preview(id, backup, revision, libraryRevision string) (Preview
 		return Preview{}, err
 	}
 	if bytes.Equal(raw, next) {
+		if restore != nil {
+			return Preview{}, errors.New("所选范围与当前文件一致，无需恢复。仍可查看备份原文")
+		}
 		return Preview{}, errors.New("当前已经是这份配置，无需再次写入")
 	}
-	s.change, s.plannedLibrary = change, lib.Revision
-	s.expectedSystem = hosts.Digest(next)
-	s.pending = Preview{randomID(), doc.Content, change.Content, change.Target}
-	return s.pending, nil
+	view := Preview{Token: randomID(), Before: doc.Content, After: change.Content, Target: change.Target}
+	plan := &pendingChange{token: view.Token, change: change, libraryRevision: lib.Revision, expectedSystem: hosts.Digest(next)}
+	if restore != nil {
+		// 两种恢复范围都展示最终完整文件，让用户能核对软件管理区以外的行。
+		view.Before, view.BeforeFormat, err = displayText(raw)
+		if err != nil {
+			return Preview{}, err
+		}
+		view.After, view.AfterFormat, err = displayText(next)
+		if err != nil {
+			return Preview{}, err
+		}
+		source := *restore
+		plan.restore = &source
+	}
+	s.pending = plan
+	return view, nil
 }
 
 func (s *Service) Apply(token string) (Outcome, error) {
@@ -223,33 +218,37 @@ func (s *Service) Apply(token string) (Outcome, error) {
 	}
 	defer s.write.Unlock()
 	s.mu.Lock()
-	if token == "" || token != s.pending.Token {
+	if token == "" || s.pending == nil || token != s.pending.token {
 		s.mu.Unlock()
 		return Outcome{}, errors.New("预览已失效，请重新核对")
 	}
 	// 同一预览只能提交一次；等待系统授权时不占用读取配置的锁。
-	change, revision, expected := s.change, s.plannedLibrary, s.expectedSystem
-	s.pending = Preview{}
+	plan := s.pending
+	s.pending = nil
 	s.mu.Unlock()
 	lib, err := loadLibrary(s.profileFile)
 	if err != nil {
 		return Outcome{}, err
 	}
-	if lib.Revision != revision {
+	if lib.Revision != plan.libraryRevision {
 		return Outcome{}, errors.New("配置已变化，请重新预览")
+	}
+	if plan.restore != nil {
+		if _, err := s.backupForRestore(*plan.restore); err != nil {
+			return Outcome{}, err
+		}
 	}
 	raw, err := hosts.Read(s.systemFile, hosts.MaxFile)
 	if err != nil {
 		return Outcome{}, err
 	}
-	if hosts.Digest(raw) != change.Revision {
+	if hosts.Digest(raw) != plan.change.Revision {
 		return Outcome{}, hosts.ErrChanged
 	}
-	name := time.Now().Format("20060102-150405") + "-" + randomID() + ".bak"
-	if err = saveBytes(filepath.Join(s.baseDir, "backups", name), raw); err != nil {
-		return Outcome{}, fmt.Errorf("备份失败，已停止切换：%w", err)
+	if _, err = s.saveBackup(raw, false, ""); err != nil {
+		return Outcome{}, fmt.Errorf("已停止写入，%w", err)
 	}
-	warning, err := s.commit(change)
+	warning, err := s.commit(plan.change)
 	if errors.Is(err, errCancelled) {
 		return Outcome{Machine: s.machine(lib), Cancelled: true}, nil
 	} else if err != nil {
@@ -257,7 +256,7 @@ func (s *Service) Apply(token string) (Outcome, error) {
 	}
 	out := Outcome{Machine: s.machine(lib), Warning: warning}
 	s.updateTray(lib, out.Machine)
-	if out.Machine.Problem != "" || out.Machine.Revision != expected {
+	if out.Machine.Problem != "" || out.Machine.Revision != plan.expectedSystem {
 		out.Warning = "已执行写入，但系统文件状态已变化，请再核对"
 	}
 	return out, nil

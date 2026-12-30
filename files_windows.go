@@ -17,17 +17,12 @@ type Imported struct {
 	Content string `json:"content"`
 }
 
-func (s *Service) Import(system bool) (Imported, error) {
-	path := s.systemFile
-	name := "系统配置"
-	if !system {
-		chosen, err := s.app.Dialog.OpenFile().AttachToWindow(s.window).SetTitle("导入配置").AddFilter("配置文本", "*.txt;*.hosts;*.conf").AddFilter("所有文件", "*.*").PromptForSingleSelection()
-		if err != nil || chosen == "" {
-			return Imported{}, err
-		}
-		path = chosen
-		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+func (s *Service) Import() (Imported, error) {
+	path, err := s.app.Dialog.OpenFile().AttachToWindow(s.window).SetTitle("导入配置").AddFilter("配置文本", "*.txt;*.hosts;*.conf").AddFilter("所有文件", "*.*").PromptForSingleSelection()
+	if err != nil || path == "" {
+		return Imported{}, err
 	}
+	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	raw, err := hosts.Read(path, hosts.MaxFile)
 	if err != nil {
 		return Imported{}, err

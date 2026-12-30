@@ -95,10 +95,15 @@ func start() error {
 	s.tray.SetTooltip("HostsDock")
 	s.updateTray(Library{}, Machine{Problem: "加载中"})
 	s.window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-		if s.quitting.Load() || !s.ready.Load() {
+		if s.quitting.Load() {
 			return
 		}
 		event.Cancel()
+		// 前端加载完成前还收不到关闭事件，此时也要保留托盘入口。
+		if !s.ready.Load() {
+			s.window.Hide()
+			return
+		}
 		s.window.EmitEvent("request-close", false)
 	})
 	return s.app.Run()
@@ -157,6 +162,7 @@ func (s *Service) updateTray(lib Library, m Machine) {
 	menu.AddSeparator()
 	menu.Add("退出").OnClick(func(*application.Context) {
 		if !s.ready.Load() {
+			s.quitting.Store(true)
 			s.app.Quit()
 			return
 		}
