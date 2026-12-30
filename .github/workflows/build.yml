@@ -1,8 +1,13 @@
 name: 构建与发布
 
 on:
-  # 首次初始化或需要单独排查构建时，可在对应分支手动下载测试包。
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 留空只构建测试包。补发时请选择 main 并填写已推送的版本标签
+        type: string
+        required: false
+  create:
   push:
     branches: [dev, main]
     tags: ['v*']
@@ -13,35 +18,77 @@ permissions:
   contents: read
 
 concurrency:
-  group: hostsdock-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  # 同一个标签的创建、推送和补发串行处理，后到的任务会跳过已发布的版本。
+  group: hostsdock-${{ (inputs.release_tag || github.ref_type == 'tag') && 'tag' || github.event_name }}-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.release_tag }}
 
 jobs:
+  plan:
+    name: 确认版本和发布状态
+    if: github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      version: ${{ steps.target.outputs.version }}
+      publish: ${{ steps.target.outputs.publish }}
+      ref: ${{ steps.target.outputs.ref }}
+    steps:
+      - id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="v0.0.0"
+          publish=false
+          ref=""
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '只能从 main 补发已有标签'; exit 1; }
+            version="$RELEASE_TAG"
+            publish=true
+            ref="refs/tags/$version"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then publish=true; fi
+          fi
+          if [[ ! "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$ ]]; then
+            echo '标签格式应为 v1.2.3 或 v1.2.3-beta.1'
+            exit 1
+          fi
+          if [[ "$publish" == true ]] && gh release view "$version" --repo "$GITHUB_REPOSITORY" --json url -q .url 2>/dev/null; then
+            echo '此版本已发布，保留原有附件。'
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
   build:
     name: 前端检查、文件测试与单文件打包
+    needs: plan
+    if: needs.plan.outputs.version != ''
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           fetch-depth: 0
           persist-credentials: false
-      - name: 校验版本与提交来源
+      - name: 校验标签与提交来源
+        if: needs.plan.outputs.publish == 'true'
         shell: pwsh
         run: |
-          $version = 'v0.0.0'
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $version = $env:GITHUB_REF_NAME
-            if ($version -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') {
-              throw '标签格式应为 v1.2.3 或 v1.2.3-beta.1'
-            }
-            # 标签可以直接指向任意提交，正式包必须来自已合入主分支的代码。
-            if ($version -notlike '*-beta.*') {
-              git merge-base --is-ancestor HEAD refs/remotes/origin/main
-              if ($LASTEXITCODE -ne 0) { throw '正式版标签的提交尚未合入 main' }
-            }
+          $target = git rev-parse --verify "refs/tags/$env:VERSION^{commit}"
+          if ($LASTEXITCODE -ne 0 -or $target -cne (git rev-parse HEAD)) { throw '标签与检出的提交不一致' }
+          # 标签可以直接指向任意提交，正式包必须来自已合入主分支的代码。
+          if ($env:VERSION -notlike '*-beta.*') {
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main
+            if ($LASTEXITCODE -ne 0) { throw '正式版标签的提交尚未合入 main' }
           }
-          "VERSION=$version" >> $env:GITHUB_ENV
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -74,8 +121,8 @@ jobs:
 
   release:
     name: 发布版本
-    needs: build
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -88,17 +135,18 @@ jobs:
       - name: 复核校验值并上传到发布页
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
         working-directory: release
         shell: bash
         run: |
           set -euo pipefail
-          name="HostsDock-$GITHUB_REF_NAME-win-x64.exe"
+          name="HostsDock-$VERSION-win-x64.exe"
           sha256sum --check "$name.sha256"
           options=()
-          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then
+          if [[ "$VERSION" == *-beta.* ]]; then
             options+=(--prerelease --latest=false)
           fi
-          gh release create "$GITHUB_REF_NAME" "$name" "$name.sha256" \
+          gh release create "$VERSION" "$name" "$name.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "HostsDock $GITHUB_REF_NAME" --notes "下载 $name 即可使用。系统需配备 WebView2 运行环境。首次应用配置前请停用其他 hosts 切换工具。" \
+            --title "HostsDock $VERSION" --notes "下载 $name 即可使用。程序未签名，需配备 WebView2 运行环境。首次应用配置前请备份原有 hosts 并停用其他切换工具。" \
             "${options[@]}"

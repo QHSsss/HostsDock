@@ -29,7 +29,8 @@ try {
     go build -trimpath -buildvcs=false -tags production -ldflags "-s -w -H windowsgui -X main.version=$Version" -o "bin/$name" .
     if ($LASTEXITCODE -ne 0) { throw '桌面程序构建失败' }
     $digest = (Get-FileHash -LiteralPath "bin/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content -LiteralPath "bin/$name.sha256" -Encoding ascii -Value "$digest  $name"
+    # 校验文件在 Windows 生成，随后交给 Linux 的 sha256sum 复核。
+    Set-Content -LiteralPath "bin/$name.sha256" -Encoding ascii -NoNewline -Value "$digest  $name`n"
     Write-Output "bin/$name"
 } finally {
     Pop-Location
