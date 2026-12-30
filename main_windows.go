@@ -14,6 +14,7 @@ import (
 	"github.com/QHSsss/HostsDock/internal/hosts"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 	"golang.org/x/sys/windows"
 )
 
@@ -83,6 +84,14 @@ func start() error {
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) { s.show() },
 		},
 	})
+	// 只在用户主动检查或开启了启动检查时联网，由设置页负责确认和进度展示。
+	if err := s.app.Updater.Init(updater.Config{
+		CurrentVersion: strings.TrimPrefix(version, "v"),
+		Providers:      []updater.Provider{releaseSource{client: releaseClient()}},
+		Window:         updater.WindowNone,
+	}); err != nil {
+		return err
+	}
 	opts := application.WebviewWindowOptions{
 		Title: "HostsDock", Width: 1190, Height: 760, MinWidth: 820, MinHeight: 530, URL: "/",
 		Hidden:           len(os.Args) == 2 && os.Args[1] == "--tray",

@@ -354,6 +354,44 @@ func TestCommonPreviewKeepsActiveEnvironmentAndRecovery(t *testing.T) {
 	}
 }
 
+func TestAddMissingGapWithoutReapplyingEnvironment(t *testing.T) {
+	s, lib := testService(t)
+	lib.Profiles[0].Content = "# 公共\n127.0.0.1 shared.test\n"
+	lib.Profiles[1].Content = "# 本地\n192.0.2.20 live.test"
+	lib, err := s.Save(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 复现 0.2.4 已启用的文件，公共段和环境段使用不同换行。
+	id := lib.Profiles[1].ID
+	before := "# >>> HostsDock " + id + " 0 full\r\n# 公共\n127.0.0.1 shared.test\r\n"
+	after := "# --- HostsDock environment\r\n# 本地\n192.0.2.20 live.test\r\n# <<< HostsDock\r\n"
+	if err = os.WriteFile(s.systemFile, []byte(before+after), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Inspect()
+	if err != nil || !state.MissingGap || state.Changed || state.CommonChanged || state.Active != id {
+		t.Fatalf("spacing should not mark a profile modified: %+v %v", state, err)
+	}
+	p, err := s.Preview("common", nil, state.Revision, lib.Revision)
+	if err != nil || p.Common == nil || p.Common.Before != p.Common.After || p.Target != id {
+		t.Fatalf("wrong spacing preview: %+v %v", p, err)
+	}
+	if raw, err := os.ReadFile(s.systemFile); err != nil || string(raw) != before+after {
+		t.Fatal("spacing applied without user consent")
+	}
+	result, err := s.Apply(p.Token)
+	if err != nil || result.Machine.MissingGap || result.Machine.Changed || result.Machine.Active != id {
+		t.Fatalf("unexpected state after formatting: %+v %v", result, err)
+	}
+	if raw, err := os.ReadFile(s.systemFile); err != nil || string(raw) != before+"\r\n"+after {
+		t.Fatalf("expected exactly one extra blank line: %q %v", raw, err)
+	}
+	if _, err := s.Preview("common", nil, result.Machine.Revision, lib.Revision); err == nil {
+		t.Fatal("would insert another blank line")
+	}
+}
+
 func TestStandaloneCommonPreservesSystemFile(t *testing.T) {
 	s, lib := testService(t)
 	original := []byte("\xef\xbb\xbf# 原有内容\r\n192.0.2.3 keep.test")

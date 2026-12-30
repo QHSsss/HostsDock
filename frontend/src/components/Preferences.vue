@@ -1,5 +1,7 @@
 <template>
-  <div class="settings">
+  <UpdateSettings :updates="updates" :version="version" :dirty-count="dirtyCount" :locked="!!pending" />
+  <div class="settings" :inert="updates.installing">
+    <label class="row">启动时检查更新<input v-model="prefs.checkOnStartup" type="checkbox" class="toggle" /></label>
     <div class="row">
       <label>主题</label>
       <div class="segmented">
@@ -61,7 +63,10 @@ import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { Laptop, LoaderCircle, Moon, Sun, X } from '@lucide/vue'
 import { call } from '../desktop'
 import { editorDefaults, type Preferences } from '../usePreferences'
+import type { AppUpdate } from '../useAppUpdate'
+import UpdateSettings from './UpdateSettings.vue'
 
+defineProps<{ version: string, updates: AppUpdate, dirtyCount: number }>()
 const prefs = defineModel<Preferences>({ required: true })
 const emit = defineEmits<{ busy: [state: boolean] }>()
 const themes = [
@@ -127,7 +132,6 @@ onBeforeUnmount(() => { alive = false; controller.abort() })
 <style scoped>
 .row, .shortcut, .segmented, .segmented button, .scale { display: flex; align-items: center; }
 .row { justify-content: space-between; gap: .5rem; min-height: 3.46rem; border-top: 1px solid var(--border); }
-.row:first-child { border-top: none; padding-bottom: .45rem; }
 .segmented { border-radius: .55rem; padding: .2rem; background: var(--sidebar); border: 1px solid var(--border); gap: .1rem; }
 .segmented button { padding: .32rem .55rem; border-radius: .38rem; font-size: .82rem; color: var(--secondary); gap: .34rem; }
 .segmented button[aria-pressed=true] { background: var(--surface); box-shadow: 0 1px 4px #0002; color: var(--accent); }

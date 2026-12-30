@@ -41,7 +41,11 @@
         <LoaderCircle v-if="busy === 'file'" :size="18" class="spin" /><Import v-else :size="18" />从文件导入
       </button>
       <button :disabled="!!busy" @click="emit('snapshots', 'history')"><History :size="18" />备份与恢复</button>
-      <button :disabled="!!busy" @click="emit('settings')"><Settings :size="18" />设置<span class="version">{{ version }}</span></button>
+      <button :disabled="!!busy" @click="emit('settings')">
+        <Settings :size="18" />设置
+        <span v-if="newVersion" class="version available" :title="'发现新版本 ' + newVersion">有新版</span>
+        <span v-else class="version ellipsis" :title="version">{{ version }}</span>
+      </button>
     </div>
   </aside>
 </template>
@@ -51,7 +55,7 @@ import { computed, shallowRef, watch } from 'vue'
 import { ChevronRight, FileText, History, Import, Layers, LoaderCircle, Monitor, Pencil, Plus, Search, Settings, Trash2 } from '@lucide/vue'
 import type { Profile } from '../desktop'
 
-const props = defineProps<{ profiles: Profile[], selected: string, active: string, busy: string, dirty: string[], version: string }>()
+const props = defineProps<{ profiles: Profile[], selected: string, active: string, busy: string, dirty: string[], version: string, newVersion?: string }>()
 const emit = defineEmits<{
   create: [], select: [id: string], rename: [item: Profile], remove: [item: Profile], reorder: [from: string, to: string],
   import: [], snapshots: [page: 'current' | 'history'], settings: []
@@ -120,6 +124,7 @@ h2 { font-size: 1.04rem; font-weight: 650; letter-spacing: .015em; }
 .sidebar-footer { border-top: 1px solid var(--border); padding: .56rem .1rem 0; }
 .sidebar-footer button { width: 100%; padding: .7rem .76rem; gap: .7rem; text-align: left; border-radius: .5rem; font-size: .9rem; color: var(--secondary); }
 .version { margin-left: auto; color: var(--soft); font: 400 .72rem var(--mono); }
+.version.available { background: var(--tint); color: var(--accent); font: 600 .73rem var(--sans); border-radius: .35rem; padding: .13rem .46rem; }
 @media (max-width: 960px) {
   .sidebar { padding-inline: .5rem; }
   .active-tag { font-size: 0; gap: 0; }

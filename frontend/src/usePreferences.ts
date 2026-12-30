@@ -10,6 +10,7 @@ export interface Preferences {
   theme: 'system' | 'light' | 'dark'
   closeMode: 'tray' | 'exit'
   hotkey: string
+  checkOnStartup: boolean
 }
 
 export const editorDefaults = { size: 18, lineHeight: 165 } as const
@@ -20,7 +21,7 @@ export function clampFontSize(value: number) {
 
 const defaults: Preferences = {
   font: '', ...editorDefaults, wrap: true, numbers: true, scale: 100,
-  theme: 'system', closeMode: 'tray', hotkey: '',
+  theme: 'system', closeMode: 'tray', hotkey: '', checkOnStartup: false,
 }
 
 export function readPreferences(saved: Partial<Preferences>) {

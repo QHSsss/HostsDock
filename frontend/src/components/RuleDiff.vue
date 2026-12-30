@@ -1,6 +1,7 @@
 <template>
   <p class="description caution" v-if="scope === 'full'">整份恢复会用备份替换当前 hosts，其他程序和你后来修改的行也会一同回退。请先核对下方内容。</p>
   <p class="description" v-else-if="scope === 'managed' && data.target">只恢复备份中由软件管理的规则，保留标记外的其他内容。请核对恢复后的完整文件。</p>
+  <p class="description" v-else-if="spacingOnly">在公共规则与「{{ name }}」之间补一行空白，所有映射保持不变。</p>
   <p class="description" v-else-if="data.common">
     <template v-if="!data.target">移除公共规则，恢复启用前的系统内容。</template>
     <template v-else-if="data.target === 'common'">只更新公共规则，保留系统原有内容。</template>
@@ -48,9 +49,11 @@ import HostEditor from './HostEditor.vue'
 const props = defineProps<{ data: Preview, name?: string, scope?: RestoreRequest['scope'], prefs: Preferences }>()
 const editor = useTemplateRef('editor')
 const resultLabel = props.scope ? '恢复后' : props.data.common ? '更新后' : props.data.target ? '应用后' : '停用后'
-const comparison = props.data.common ?? props.data
+// 单独补空行时对比完整文件，显示空行实际插入的位置。
+const spacingOnly = props.data.common && props.data.common.before === props.data.common.after
+const comparison = spacingOnly ? props.data : props.data.common ?? props.data
 const tabs = [
-  { value: 'diff', label: props.data.common ? '公共规则对比' : '变更对比' },
+  { value: 'diff', label: spacingOnly ? '空行位置' : props.data.common ? '公共规则对比' : '变更对比' },
   { value: 'after', label: resultLabel + '全文' }, { value: 'before', label: '当前全文' },
 ] as const
 const large = comparison.before.length + comparison.after.length > 1024 * 1024

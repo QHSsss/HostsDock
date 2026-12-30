@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/wailsapp/wails/v3 v3.2.0
+	golang.org/x/mod v0.43.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
 )

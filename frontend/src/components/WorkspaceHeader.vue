@@ -22,10 +22,12 @@
       <button class="btn save" :disabled="!!busy || !dirty" title="仅保存到本地  Ctrl + S" @click="emit('save')">
         <LoaderCircle v-if="busy === 'save'" class="spin" /><Save v-else /><span>保存</span>
       </button>
-      <button class="btn primary" :disabled="!!busy || unavailable || (active && !changed && !unsavedTarget)"
+      <button class="btn primary" :disabled="!!busy || unavailable || (active && !changed && !unsavedTarget && !addGap)"
               :title="profile.id === 'common' ? '只更新公共规则，保留正在生效的环境' : '先预览整份 hosts，确认替换后才会写入'" @click="emit('preview')">
         <LoaderCircle v-if="busy === 'preview'" class="spin" /><Play v-else />
-        {{ profile.id === 'common' ? (dirty ? '保存并应用公共规则' : '应用公共规则') : unsavedTarget ? '保存并应用' : '应用此配置' }}
+        <template v-if="addGap">补上空行</template>
+        <template v-else-if="profile.id === 'common'">{{ dirty ? '保存并应用公共规则' : '应用公共规则' }}</template>
+        <template v-else>{{ unsavedTarget ? '保存并应用' : '应用此配置' }}</template>
       </button>
     </div>
   </header>
@@ -36,7 +38,7 @@ import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from 'vue'
 import { Copy, Download, Ellipsis, LoaderCircle, Pencil, Play, Save, Trash2 } from '@lucide/vue'
 import type { Profile } from '../desktop'
 
-defineProps<{ profile: Profile, busy: string, active: boolean, changed: boolean, dirty: boolean, unsavedTarget: boolean, unavailable: boolean }>()
+defineProps<{ profile: Profile, busy: string, active: boolean, changed: boolean, dirty: boolean, unsavedTarget: boolean, unavailable: boolean, addGap: boolean }>()
 const emit = defineEmits<{ rename: [], copy: [], remove: [], export: [], save: [], preview: [] }>()
 const expanded = shallowRef(false)
 const more = useTemplateRef('more')

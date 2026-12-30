@@ -8,13 +8,14 @@
     <template v-else><LoaderCircle class="spin" :size="28" />正在读取本地配置…</template>
   </div>
   <div v-else class="app-layout" :aria-busy="!!busy">
-    <ProfileSidebar :profiles="profiles" :selected="selected" :dirty="dirty" :active="machine.active" :busy="busy" :version="version"
+    <ProfileSidebar :profiles="profiles" :selected="selected" :dirty="dirty" :active="machine.active" :busy="busy" :version="version" :new-version="updates.release?.version"
                     @create="edit('new')" @rename="edit('rename', $event)" @remove="confirmRemoval" @select="select" @reorder="reorder"
                     @import="importFile" @snapshots="open({ kind: 'snapshots', page: $event, title: '当前 hosts 与备份' })"
                     @settings="open({ kind: 'settings', title: '设置' })" />
     <main>
       <WorkspaceHeader :profile="current" :busy="busy" :dirty="dirty.includes(selected)" :unsaved-target="unsavedTarget"
                        :active="selected === 'common' ? !!machine.active : machine.active === selected"
+                       :add-gap="selected === 'common' && machine.missingGap && !machine.commonChanged && !unsavedTarget"
                        :changed="selected === 'common' ? machine.commonChanged : machine.changed" :unavailable="!!machine.problem || !machine.revision"
                        @rename="edit('rename')" @copy="edit('copy')" @export="exportFile" @save="save" @preview="preview(selected)"
                        @remove="confirmRemoval(current)" />
@@ -45,10 +46,11 @@
     </main>
   </div>
 
-  <Modal v-if="panel" :key="panel.kind" :title="panel.title" :locked="!!busy || dialogBusy" :error="modalError"
+  <Modal v-if="panel" :key="panel.kind" :title="panel.title" :locked="!!busy || dialogBusy || updates.installing" :error="modalError"
          :wide="panel.kind === 'preview'" :archive="panel.kind === 'snapshots'" @close="open()">
     <ProfileForm v-if="panel.kind === 'form'" :seed="panel.seed" :profiles="profiles" :locked="!!busy" @submit="saveProfile" />
-    <Preferences v-else-if="panel.kind === 'settings'" :model-value="prefs" @busy="dialogBusy = $event" />
+    <Preferences v-else-if="panel.kind === 'settings'" :model-value="prefs" :version="version" :updates="updates"
+                 :dirty-count="dirty.length" @busy="dialogBusy = $event" />
     <SnapshotCenter v-else-if="panel.kind === 'snapshots'" :page="panel.page" :prefs="prefs" :library-revision="library.revision"
                     :applying="busy === 'apply'" @busy="dialogBusy = $event" @apply="apply" @save-as="edit('import', undefined, $event)" />
     <RuleDiff v-else-if="panel.kind === 'preview'" :data="panel.data" :name="previewName" :prefs="prefs" />
@@ -95,7 +97,7 @@ import SnapshotCenter from './components/SnapshotCenter.vue'
 const {
   activeName, apply, busy, close, confirmRemoval, content, current, dirty, edit, exportFile, fonts,
   importFile, library, load, loadingError, machine, modalError, notice, open, panel, prefs, preview, profiles,
-  refresh, refreshing, remove, reorder, save, saveProfile, select, selected, unsavedTarget, version,
+  refresh, refreshing, remove, reorder, save, saveProfile, select, selected, unsavedTarget, updates, version,
 } = useWorkspace()
 const cursor = shallowRef({ line: 1, column: 1 })
 const dialogBusy = shallowRef(false)

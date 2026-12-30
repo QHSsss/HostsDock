@@ -95,6 +95,30 @@ func TestThirdPartyAppend(t *testing.T) {
 	}
 }
 
+func TestRenderedCommonGap(t *testing.T) {
+	for _, base := range []string{"", "# original\n"} {
+		doc, _ := Parse([]byte(base))
+		for _, common := range []string{"", "# 公共", "127.0.0.1 shared.test\n\n"} {
+			raw, err := doc.Render(Change{Revision: doc.Revision, Target: testID, Content: sample, Common: &common})
+			if err != nil {
+				t.Fatal(err)
+			}
+			content := strings.TrimRight(common, "\n")
+			expected := divider + "\n" + sample
+			if content != "" {
+				expected = content + "\n\n" + expected
+			}
+			if !strings.Contains(Normalise(string(raw)), testID+" 0\n"+expected+"\n"+end) {
+				t.Fatalf("wrong divider spacing: %q", raw)
+			}
+			parsed, err := Parse(raw)
+			if err != nil || parsed.Common == nil || *parsed.Common != content || parsed.MissingGap || parsed.Content != sample {
+				t.Fatalf("gap affected rules: %+v %v", parsed, err)
+			}
+		}
+	}
+}
+
 func TestUpdateCommonPreservesLiveBytes(t *testing.T) {
 	prefix := "\ufeff# 原有内容\r\n" + start + testID + " 0 full\r\n"
 	suffix := divider + "\r\n# 本地\n\n192.0.2.19 app.test  \r\n" + end + "\n# added later"
@@ -109,7 +133,7 @@ func TestUpdateCommonPreservesLiveBytes(t *testing.T) {
 		}
 		middle := ""
 		if common != "" {
-			middle = strings.ReplaceAll(common, "\n", "\r\n") + "\r\n"
+			middle = strings.ReplaceAll(common, "\n", "\r\n") + "\r\n\r\n"
 		}
 		if string(raw) != prefix+middle+suffix {
 			t.Fatalf("changed bytes outside public rules: %q", raw)
@@ -141,7 +165,7 @@ func TestUpdateLegacyCommonRequiresExactEnvironment(t *testing.T) {
 			}
 		}
 		data, before, err := doc.UpdateCommon("127.0.0.1 new.test", "# dev\r\n\r\n192.0.2.2 app.test\n")
-		if err != nil || before != strings.TrimRight(Normalise(old), "\n") || string(data) != prefix+"127.0.0.1 new.test\r\n"+divider+"\r\n"+environment {
+		if err != nil || before != strings.TrimRight(Normalise(old), "\n") || string(data) != prefix+"127.0.0.1 new.test\r\n\r\n"+divider+"\r\n"+environment {
 			t.Fatalf("legacy migration: %q %q %v", before, data, err)
 		}
 	}

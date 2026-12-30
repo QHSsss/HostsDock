@@ -32,14 +32,15 @@ type Document struct {
 	Base   []byte
 	Active string
 	// 新格式单独记录公共规则。没有分隔行时，Content 仍是旧版的完整规则。
-	Common   *string
-	Content  string
-	Revision string
-	Whole    bool
-	raw      []byte
-	body     int
-	boundary int
-	bodyEnd  int
+	Common     *string
+	MissingGap bool
+	Content    string
+	Revision   string
+	Whole      bool
+	raw        []byte
+	body       int
+	boundary   int
+	bodyEnd    int
 }
 
 type Change struct {
@@ -137,6 +138,9 @@ func Parse(data []byte) (Document, error) {
 				return Document{}, errMarker
 			}
 			common := strings.TrimSuffix(Normalise(string(data[body:offset])), "\n")
+			// 分隔行前的空行只用于排版，不进入公共配置的内容比对。
+			doc.MissingGap = common != "" && !strings.HasSuffix(common, "\n")
+			common = strings.TrimRight(common, "\n")
 			doc.Common, doc.boundary, body = &common, offset, next
 		} else if strings.HasPrefix(line, end) {
 			if line != end || body < 0 || finish != -1 {
@@ -201,10 +205,7 @@ func (doc Document) Render(change Change) ([]byte, error) {
 		if err := validateEnvironment(doc.Base, common, content); err != nil {
 			return nil, err
 		}
-		content = divider + "\n" + content
-		if common != "" {
-			content = common + "\n" + content
-		}
+		content = JoinRules(common, divider+"\n"+content)
 	} else if err := validate(doc.Base, content, 0); err != nil {
 		return nil, err
 	}
@@ -242,6 +243,10 @@ func (doc Document) UpdateCommon(common, savedEnvironment string) ([]byte, strin
 	if bytes.HasSuffix(doc.raw[:doc.body], []byte("\r\n")) {
 		eol = "\r\n"
 	}
+	// 旧版可以单独补空行，原有规则和混合换行逐字节保留。
+	if doc.MissingGap && *doc.Common == common {
+		return bytes.Join([][]byte{doc.raw[:doc.boundary], doc.raw[doc.boundary:]}, []byte(eol)), common, nil
+	}
 	var insert string
 	if doc.Active == "common" {
 		if err := validate(doc.Base, common, 0); err != nil {
@@ -268,6 +273,9 @@ func (doc Document) UpdateCommon(common, savedEnvironment string) ([]byte, strin
 		return nil, "", errors.New("公共规则已是最新内容，无需再次写入")
 	}
 	if common != "" {
+		if doc.Active != "common" {
+			insert = eol + insert
+		}
 		insert = strings.ReplaceAll(common, "\n", eol) + eol + insert
 	}
 	var out bytes.Buffer

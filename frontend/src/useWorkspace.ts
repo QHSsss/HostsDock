@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, shallowRef } from 'vue'
 import { bringToFront, call, desktopEvents, type Library, type Machine, type Preview, type Profile } from './desktop'
 import { clampFontSize, editorDefaults, usePreferences } from './usePreferences'
+import { useAppUpdate } from './useAppUpdate'
 
 type Panel =
   | { kind: 'form', title: string, seed: Profile }
@@ -15,7 +16,7 @@ function message(error: unknown) {
 
 export function useWorkspace() {
   const library = shallowRef<Library>({ profiles: [], revision: '' })
-  const machine = shallowRef<Machine>({ active: '', revision: '', changed: false, commonChanged: false, problem: '' })
+  const machine = shallowRef<Machine>({ active: '', revision: '', changed: false, commonChanged: false, missingGap: false, problem: '' })
   const version = shallowRef('')
   const selected = shallowRef('')
   const fonts = shallowRef<string[]>([])
@@ -40,6 +41,7 @@ export function useWorkspace() {
   const profiles = computed(() => library.value.profiles)
   const current = computed(() => profiles.value.find(p => p.id === selected.value))
   const dirty = computed(() => Object.keys(drafts))
+  const updates = useAppUpdate(dirty)
   const activeName = computed(() => {
     if (machine.value.problem) return '状态未知'
     if (!machine.value.active) return '系统原有配置'
@@ -103,6 +105,8 @@ export function useWorkspace() {
       machine.value = system
       fonts.value = fontList
       selected.value = lib.profiles.find(p => p.id === system.active)?.id ?? lib.profiles[1]?.id ?? 'common'
+      // 自动检查只展示新版提示，不下载、不阻塞工作区，也不改动系统文件。
+      if (prefs.checkOnStartup) void updates.check()
       if (prefs.hotkey) {
         try { await call('RegisterHotkey', prefs.hotkey) }
         catch (error) { if (alive) notify(message(error), true) }
@@ -246,7 +250,7 @@ export function useWorkspace() {
   }
 
   function requestClose(exit: boolean) {
-    if (busy.value) return
+    if (busy.value || updates.installing) return
     if (!exit && prefs.closeMode === 'tray') {
       void call('Close', true).catch(error => { if (alive) notify(message(error), true) })
       return
@@ -305,6 +309,6 @@ export function useWorkspace() {
     activeName, apply, busy, close, confirmRemoval, content, current, dirty, edit, exportFile, fonts,
     importFile, library, load, loadingError, machine, modalError, notice, open, panel, prefs,
     preview, profiles, refresh, refreshing, remove, reorder, save, saveProfile, select, selected,
-    unsavedTarget, version,
+    unsavedTarget, updates, version,
   }
 }

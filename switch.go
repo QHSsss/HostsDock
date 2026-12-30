@@ -19,6 +19,7 @@ type Machine struct {
 	Revision      string `json:"revision"`
 	Changed       bool   `json:"changed"`
 	CommonChanged bool   `json:"commonChanged"`
+	MissingGap    bool   `json:"missingGap"`
 	Problem       string `json:"problem"`
 }
 
@@ -55,6 +56,8 @@ type pendingChange struct {
 type Service struct {
 	mu            sync.Mutex
 	write         sync.Mutex
+	updateMu      sync.Mutex
+	offered       string
 	baseDir       string
 	profileFile   string
 	systemFile    string
@@ -90,7 +93,10 @@ func (s *Service) machine(lib Library) Machine {
 	if doc.Active != "" && doc.Active != "common" && (!doc.Whole || len(doc.Base) != 0) {
 		changed = true
 	}
-	return Machine{Active: doc.Active, Revision: doc.Revision, Changed: changed || commonChanged, CommonChanged: commonChanged}
+	return Machine{
+		Active: doc.Active, Revision: doc.Revision, Changed: changed || commonChanged,
+		CommonChanged: commonChanged, MissingGap: doc.MissingGap,
+	}
 }
 
 func (s *Service) Open() (Library, error) {
