@@ -1,8 +1,14 @@
 param(
     [ValidatePattern('^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$')]
-    [string]$Version = 'v0.0.0'
+    [string]$Version = 'v0.0.0',
+    [switch]$LegacyWeb,
+    [string]$NativeCache
 )
 $ErrorActionPreference = 'Stop'
+if (!$LegacyWeb) {
+    & "$PSScriptRoot/native/build.ps1" -Version $Version -Cache $NativeCache
+    return
+}
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $env:CGO_ENABLED = '0'

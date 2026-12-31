@@ -1,0 +1,34 @@
+#include <windows.h>
+#include "version.h"
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+101 ICON "hostsdock.ico"
+1 RT_MANIFEST "app.manifest"
+201 RCDATA { "HostsDock.Win32.Scintilla" }
+202 RCDATA "licenses.txt"
+
+1 VERSIONINFO
+FILEVERSION NUMERIC_VERSION
+PRODUCTVERSION NUMERIC_VERSION
+FILEFLAGSMASK 0x3fL
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "HostsDock"
+      VALUE "FileVersion", VERSION_LABEL
+      VALUE "InternalName", "HostsDock"
+      VALUE "LegalCopyright", "Copyright (c) 2026 QHSsss"
+      VALUE "OriginalFilename", "HostsDock.exe"
+      VALUE "ProductName", "HostsDock"
+      VALUE "ProductVersion", VERSION_LABEL
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

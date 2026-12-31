@@ -65,7 +65,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   build:
-    name: 前端检查、文件测试与单文件打包
+    name: 原生程序测试与单文件打包
     needs: plan
     if: needs.plan.outputs.version != ''
     runs-on: windows-latest
@@ -89,25 +89,9 @@ jobs:
             git merge-base --is-ancestor HEAD refs/remotes/origin/main
             if ($LASTEXITCODE -ne 0) { throw '正式版标签的提交尚未合入 main' }
           }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26.x'
-          cache-dependency-path: go.sum
-      - name: 安装锁定的前端依赖
-        run: npm ci --prefix frontend --ignore-scripts --no-fund --no-audit
-      - name: 测试并生成可执行文件
+      - name: 校验依赖、运行隔离测试并生成原生程序
         shell: pwsh
         run: ./build.ps1 -Version $env:VERSION
-      - name: 校验程序内嵌的页面与图标
-        shell: pwsh
-        run: |
-          & "./bin/HostsDock-$env:VERSION-win-x64.exe" --check | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw '程序资源自检失败' }
       - name: 保存版本文件
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -148,5 +132,5 @@ jobs:
           fi
           gh release create "$VERSION" "$name" "$name.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "HostsDock $VERSION" --notes "下载 $name 即可使用。程序未签名，需配备 WebView2 运行环境。首次应用配置前请备份原有 hosts 并停用其他切换工具。" \
+            --title "HostsDock $VERSION" --notes "下载 $name 即可使用。此为原生单文件版，程序未签名。首次应用配置前请备份原有 hosts 并停用其他切换工具。" \
             "${options[@]}"
